@@ -148,6 +148,8 @@ def invoke(repo, password, *args, source=False):
         BASE_ENV, RESTIC_REPOSITORY=str(repo), RESTIC_PASSWORD_FILE=str(password)
     )
     options = ["--no-cache"]
+    if source or args[0] in ("cat", "snapshots"):
+        options.append("--no-lock")
     if source:
         cfg = credentials()
         keyfile(SOURCE_PASSWORD)
@@ -155,7 +157,6 @@ def invoke(repo, password, *args, source=False):
             AWS_ACCESS_KEY_ID=cfg["access_key"], AWS_SECRET_ACCESS_KEY=cfg["secret_key"]
         )
         options += [
-            "--no-lock",
             "-o",
             "s3.bucket-lookup=path",
             "-o",
@@ -167,7 +168,7 @@ def invoke(repo, password, *args, source=False):
         env=env,
         capture_output=True,
         stdin=subprocess.DEVNULL,
-        timeout=2700,
+        timeout=2700 if args[0] in ("copy", "check") else 120,
     )
     need(
         proc.returncode == 0,
