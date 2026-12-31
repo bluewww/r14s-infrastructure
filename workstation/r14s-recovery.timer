@@ -1,0 +1,11 @@
+[Unit]
+Description=Check r14s recovery materials after Swiss Backup windows
+
+[Timer]
+OnCalendar=*-*-* 00,06,07,12,18:52:00 UTC
+Persistent=true
+RandomizedDelaySec=120
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

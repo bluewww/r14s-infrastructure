@@ -45,6 +45,6 @@ They do not run APT, create users, apply a firewall or contact a mail service.
   restore. The guest does not renew certificates, submit mail externally,
   provision backup credentials or enable production timers. The original
   server uses New York time for unattended reboots and Swiss time for reports.
-- Backup and monitor credentials, the Git history and independent recovery
-  instructions need separate protected storage in Phase 8A.2. Never publish
+- Use the [workstation kit](../workstation/README.md) to store credentials,
+  Git history and independent recovery instructions separately. Never publish
   the Git project or place a cleartext recovery kit beside it.

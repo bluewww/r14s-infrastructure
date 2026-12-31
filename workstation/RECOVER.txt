@@ -1,0 +1,66 @@
+r14s.ch emergency recovery
+
+You need the encrypted kit, its passphrase and access to either Swiss Backup
+or the independent Restic repository. The encrypted kit contains credentials
+and infrastructure, not the mailbox. Treat the decrypted directory as secret.
+The S3 key is shared with Typ24. Never run maintenance or initialize a repository.
+
+Use a trusted Linux system. Get GnuPG 2.4+, Git, tar, Python 3.11+ and Restic
+0.18.0 or a compatible release through trusted packages. The source server ran
+Restic 0.14.0. The independent repository was created with Restic 0.18.0.
+Use a private empty directory on encrypted storage. Disable shell tracing.
+In Bash set ARCHIVE to the absolute path of the encrypted file.
+
+    set -eu
+    set +x
+    umask 077
+    gpg --no-symkey-cache --output kit.tar --decrypt "${ARCHIVE:?}"
+    tar -xf kit.tar
+    sha256sum --check SHA256SUMS
+    git clone infrastructure.bundle r14s-infrastructure
+    git -C r14s-infrastructure fsck --full
+
+Stop if a check fails. The checksum list covers the files inside the encrypted
+kit. Check the restored Git revision against git-refs. Read recovery.md and
+the README in the clone. The Debian 12 lab uses a separate Python 3.13 runtime
+for Ansible. The pinned packages are in requirements.txt.
+
+To use Swiss Backup from the directory containing this file, run in a private
+shell. Keep S3 credentials out of command arguments, output, scripts and logs.
+
+    export RESTIC_REPOSITORY="$(cat swiss-repository)"
+    export RESTIC_PASSWORD_FILE="$PWD/swiss-password"
+    export AWS_ACCESS_KEY_ID="$(python3 -c 'import json;print(json.load(open("swiss-device.json"))["access_key"])')"
+    export AWS_SECRET_ACCESS_KEY="$(python3 -c 'import json;print(json.load(open("swiss-device.json"))["secret_key"])')"
+    recovery_restic() {
+        restic --no-lock --no-cache -o s3.bucket-lookup=path "$@"
+    }
+    expected=swiss-id
+
+For the independent repository use this block INSTEAD. The original location
+was ~/.local/share/r14s-recovery/repository on sandkasten. Set REPLICA to the
+absolute path of the surviving repository directory. Stop the workstation
+timer before recovering locally. Do not point it at a new or empty repository.
+
+    unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+    export RESTIC_REPOSITORY="${REPLICA:?}"
+    export RESTIC_PASSWORD_FILE="$PWD/local-password"
+    recovery_restic() {
+        restic --no-lock --no-cache "$@"
+    }
+    expected=local-id
+
+With the chosen source quiet, check the identity and list snapshots.
+
+    actual=$(recovery_restic cat config | python3 -c 'import json,sys;print(json.load(sys.stdin)["id"])')
+    test "$actual" = "$(cat "$expected")" || exit 1
+    recovery_restic snapshots --host r14s.ch
+
+Use step 3 onwards in recovery.md. Select snapshot IDs from the repository
+you actually opened. The local copy has different IDs. Never mix the two.
+Keep the extracted data and the kit separate from the Git checkout. Do not
+transfer the kit or the live credentials to a rehearsal VM. The heartbeat
+URL files are for a real replacement only. Never ping them during a drill.
+Close this shell when finished. Secure the decrypted files and temporary disk.
+If the old host was compromised, review and rotate all affected credentials,
+including the shared S3 credentials in coordination with Typ24.

@@ -6,7 +6,7 @@ and fingerprints reveal how the server works.
 
 **Start with [the recovery procedure](docs/recovery.md) after a loss.**
 For the work completed so far see [verification and limitations](docs/verification.md).
-Keep a separate protected copy of this repository with the recovery kit in Phase 8A.2.
+Refresh the [encrypted workstation kit](workstation/README.md) after every change.
 A local Git commit alone will not survive the loss of this workstation.
 
 ## Check this checkout

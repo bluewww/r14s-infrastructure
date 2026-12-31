@@ -1,0 +1,16 @@
+[Unit]
+Description=Verify the r14s recovery kit and pull new encrypted snapshots
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IBu %h/projects/local-network/r14s-infrastructure/workstation/recovery.py scheduled
+NoNewPrivileges=yes
+UMask=0077
+LimitCORE=0
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=60min
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.local/share/r14s-recovery
+PrivateTmp=yes

@@ -12,7 +12,7 @@ The playbooks leave services stopped. Keep the console open throughout.
 
 2. **Verify access on a trusted recovery workstation.** Use the shared Swiss Backup
    S3 credentials, restic password file, and trusted repository ID.
-   Phase 8A.2 covers independent credential recovery and backup frequency.
+   See [the workstation kit](../workstation/README.md) for credential recovery.
    Stop if any item is missing. Never put secrets or extracts in Git.
    Use a private root shell with tracing off and `umask 077`.
    Export `RESTIC_PASSWORD_FILE` and supply S3 access through the private environment.
@@ -30,7 +30,7 @@ The playbooks leave services stopped. Keep the console open throughout.
    ```
 
    This checks the repository ID against the SHA-256 recorded in the audit.
-   Compare against the independent recovery kit too once it exists.
+   Compare against the independently stored kit too.
    Never initialize, unlock, forget, or prune the repository during recovery.
 
 3. **Select two sources.** Run `recovery_restic snapshots --host r14s.ch --json`.
