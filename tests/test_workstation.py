@@ -83,19 +83,42 @@ class Workstation(unittest.TestCase):
                 b"https://uptime.betterstack.com/api/v1/heartbeat/"
                 + secrets.token_hex(16).encode(),
             )
-        self.password = secrets.token_hex(24).encode()
+        home = base / "gnupg"
+        home.mkdir(mode=0o700)
+        self.enterContext(patch.dict(os.environ, GNUPGHOME=str(home)))
+        self.addCleanup(
+            subprocess.run,
+            ["/usr/bin/gpgconf", "--homedir", home, "--kill", "gpg-agent"],
+            check=False,
+        )
+        self.pin = home / "fixture-pin"
+        self.pin.write_text(secrets.token_hex(9))
+        prompt = home / "fixture-pinentry"
+        prompt.write_text("""#!/bin/sh
+echo OK
+while read -r cmd rest; do
+    case "$cmd" in
+        GETPIN) echo "D $(cat "$(dirname "$0")/fixture-pin")" ;;
+        BYE) exit 0 ;;
+    esac
+    echo OK
+done
+""")
+        prompt.chmod(0o700)
+        (home / "gpg-agent.conf").write_text(f"pinentry-program {prompt}\n")
 
     def save(self):
-        return kit.save_kit(kit.sources(), self.password, self.password)
+        return kit.save_kit(kit.sources())
 
     def test_round_trip(self):
         path = self.save()
         self.assertEqual(kit.check_kit(), path)
         data = r.private(path)
         self.assertNotIn(b"fixture guide", data)
+        raw = kit.crypt(data, decrypt=True)
+        self.pin.write_text(secrets.token_hex(16))
         with self.assertRaises(r.Problem):
-            kit.crypt(data, b"wrong", True)
-        raw = kit.crypt(data, self.password, True)
+            kit.crypt(data, decrypt=True)
         with tarfile.open(fileobj=io.BytesIO(raw)) as arc:
             entries = {f.name: arc.extractfile(f).read() for f in arc}
         self.assertEqual(entries.pop("SHA256SUMS"), kit.manifest(entries))
@@ -115,9 +138,12 @@ class Workstation(unittest.TestCase):
         with self.assertRaises(r.Problem):
             kit.check_kit()
 
-    def test_passphrase_mismatch(self):
-        with self.assertRaises(r.Problem):
-            kit.save_kit(kit.sources(), self.password, b"mismatch")
+    def test_verification_mismatch(self):
+        with (
+            patch.object(kit, "crypt", side_effect=[b"ciphertext", b"changed"]),
+            self.assertRaises(r.Problem),
+        ):
+            self.save()
         self.assertFalse(kit.INDEX.exists())
         self.assertEqual(list(r.DATA.glob("*.gpg")), [])
 

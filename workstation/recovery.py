@@ -1,6 +1,5 @@
 """Run as the workstation user. Only the kit command asks for a passphrase."""
 
-import getpass
 import io
 import json
 import os
@@ -8,9 +7,7 @@ import re
 import subprocess
 import sys
 import tarfile
-import tempfile
 import time
-import warnings
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -102,71 +99,47 @@ def pack(files):
     return stream.getvalue()
 
 
-def crypt(data, password, decrypt=False):
-    r.need(
-        0 < len(password) <= 512
-        and not any(c in password for c in (b"\n", b"\r", b"\0")),
-        "Use a single-line passphrase of at most 512 bytes.",
+def crypt(data, *, decrypt=False):
+    env = os.environ.copy()
+    if sys.stdin.isatty():
+        env["GPG_TTY"] = os.ttyname(sys.stdin.fileno())
+    flags = (
+        ["--decrypt"]
+        if decrypt
+        else [
+            "--cipher-algo",
+            "AES256",
+            "--s2k-mode",
+            "3",
+            "--s2k-digest-algo",
+            "SHA512",
+            "--s2k-count",
+            "65011712",
+            "--symmetric",
+        ]
     )
-    with tempfile.TemporaryDirectory(prefix="r14s-gpg-", dir="/tmp") as home:
-        rd, wr = os.pipe()
-        try:
-            with os.fdopen(wr, "wb") as pipe:
-                pipe.write(password + b"\n")
-            flags = (
-                ["--decrypt"]
-                if decrypt
-                else [
-                    "--cipher-algo",
-                    "AES256",
-                    "--s2k-mode",
-                    "3",
-                    "--s2k-digest-algo",
-                    "SHA512",
-                    "--s2k-count",
-                    "65011712",
-                    "--symmetric",
-                ]
-            )
-            proc = subprocess.run(
-                [
-                    "/usr/bin/gpg",
-                    "--no-options",
-                    "--homedir",
-                    home,
-                    "--batch",
-                    "--no-tty",
-                    "--no-symkey-cache",
-                    "--pinentry-mode",
-                    "loopback",
-                    "--passphrase-fd",
-                    str(rd),
-                    "--output",
-                    "-",
-                    *flags,
-                ],
-                input=data,
-                pass_fds=(rd,),
-                capture_output=True,
-                check=False,
-                timeout=90,
-                env=r.BASE_ENV,
-            )
-            r.need(
-                proc.returncode == 0 and proc.stdout,
-                "GPG operation failed. No kit was published.",
-            )
-            return proc.stdout
-        finally:
-            os.close(rd)
-            subprocess.run(
-                ["/usr/bin/gpgconf", "--homedir", home, "--kill", "gpg-agent"],
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                check=False,
-                timeout=10,
-                env=r.BASE_ENV,
-            )
+    proc = subprocess.run(
+        [
+            "/usr/bin/gpg",
+            "--no-options",
+            "--no-symkey-cache",
+            "--pinentry-mode",
+            "ask",
+            "--output",
+            "-",
+            *flags,
+        ],
+        input=data,
+        capture_output=True,
+        check=False,
+        timeout=300,
+        env=env,
+    )
+    r.need(
+        proc.returncode == 0 and proc.stdout,
+        "GPG failed or was cancelled. No new kit was saved.",
+    )
+    return proc.stdout
 
 
 def check_kit():
@@ -188,13 +161,14 @@ def check_kit():
     return path
 
 
-def save_kit(files, first, second):
+def save_kit(files):
     raw = pack(files)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     path = r.DATA / f"r14s-{stamp}.tar.gpg"
-    encrypted = crypt(raw, first)
+    encrypted = crypt(raw)
+    print("Enter the same passphrase in GPG again to verify the kit.", flush=True)
     r.need(
-        crypt(encrypted, second, decrypt=True) == raw,
+        crypt(encrypted, decrypt=True) == raw,
         "Decryption did not reproduce the kit.",
     )
     r.need(sources() == files, "Inputs changed during encryption. Retry.")
@@ -246,19 +220,8 @@ def kit():
     )
     r.check_local()
     r.check_source()
-    print("Use a unique passphrase, for example six randomly chosen words.")
-    print("Keep it separately where you can reach it without r14s.ch.")
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", getpass.GetPassWarning)
-        first = getpass.getpass("New recovery kit passphrase (hidden): ")
-        r.need(
-            len(first.strip()) >= 20,
-            "Choose a longer passphrase of at least 20 characters.",
-        )
-        second = getpass.getpass("Repeat passphrase (hidden): ")
-    r.need(first == second, "Passphrases differ. No kit created.")
-    path = save_kit(files, first.encode(), second.encode())
-    del first, second
+    print("Choose a unique passphrase in the GPG prompt.", flush=True)
+    path = save_kit(files)
     print("Verified recovery kit:", path)
     print(
         "Save two independent copies, including one offline. Keep the passphrase separate."

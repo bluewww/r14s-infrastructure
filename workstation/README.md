@@ -9,10 +9,11 @@ From the workstation run this as bluew in a local terminal.
 python3 -IB /home/bluew/projects/local-network/r14s-infrastructure/workstation/recovery.py kit
 ```
 
-Choose a long unique passphrase. Keep a separate recoverable copy of the passphrase
-outside this computer and independent of r14s.ch. The command checks both repository
-identities, encrypts in memory, decrypts with your second entry and compares every
-byte before publishing. It does not save the passphrase. Old archives stay intact.
+GPG prompts you for a passphrase and handles its validation. Choose a unique one
+and keep it somewhere you can reach without this computer or r14s.ch. Follow
+GPG's prompts to confirm, then enter it again for the decryption check.
+The script checks both repository identities and compares the decrypted data
+byte for byte before saving the kit. Old archives stay intact.
 Copy the new encrypted file to two independent locations. Keep one offline.
 The command can verify extra copies in existing directories on mounted drives.
 An unmounted drive must be mounted first. Test recovery from one of these extra
