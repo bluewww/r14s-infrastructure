@@ -1,0 +1,11 @@
+[Unit]
+Description=Schedule r14s check backups
+
+[Timer]
+OnCalendar=Sun *-*-* 08:30:00 UTC
+Persistent=true
+AccuracySec=1min
+Unit=r14s-backup@check.service
+
+[Install]
+WantedBy=timers.target

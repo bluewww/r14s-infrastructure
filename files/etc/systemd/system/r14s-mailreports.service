@@ -1,0 +1,24 @@
+[Unit]
+Description=Send weekly summaries and daily anomaly notices to bluew
+Requires=r14s-mailreports-scan.service
+Wants=r14s-health.service
+After=r14s-health.service r14s-mailreports-scan.service postfix.service
+
+[Service]
+Type=oneshot
+User=bluew
+Group=bluew
+UMask=0077
+StateDirectory=r14s-mailreports
+StateDirectoryMode=0700
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+TimeoutStartSec=100
+MemoryMax=192M
+LimitFSIZE=12M
+TasksMax=12
+Nice=10
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/r14s-mailreports.py notify
+ProtectHome=yes
+ReadWritePaths=/var/spool/postfix/maildrop /var/spool/postfix/public

@@ -1,0 +1,11 @@
+[Unit]
+Description=Schedule r14s full backups
+
+[Timer]
+OnCalendar=*-*-* 07:30:00 UTC
+Persistent=true
+AccuracySec=1min
+Unit=r14s-backup@full.service
+
+[Install]
+WantedBy=timers.target

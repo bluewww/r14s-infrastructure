@@ -1,0 +1,35 @@
+[Unit]
+Description=Read r14s aggregate mail reports locally
+
+[Service]
+Type=oneshot
+User=bluew
+Group=bluew
+UMask=0077
+StateDirectory=r14s-mailreports
+StateDirectoryMode=0700
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+TimeoutStartSec=100
+MemoryMax=192M
+LimitFSIZE=12M
+TasksMax=12
+Nice=10
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/r14s-mailreports.py scan
+ProtectHome=yes
+BindReadOnlyPaths=/home/bluew/Mail:/mnt
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=~@network-io
+SystemCallErrorNumber=EPERM

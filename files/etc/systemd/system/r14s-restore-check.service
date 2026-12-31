@@ -1,0 +1,33 @@
+[Unit]
+Description=r14s backup coverage and recovery drills
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IBu /usr/local/lib/r14s-7b.py repo
+StateDirectory=r14s-restore-check
+StateDirectoryMode=0755
+Environment=LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
+TimeoutStartSec=8min
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LimitCORE=0
+Nice=15
+IOSchedulingClass=idle
+MemoryMax=350M
+TasksMax=48
+ProtectHome=yes
+RuntimeDirectory=r14s-restore-check
+RuntimeDirectoryMode=0700
+CapabilityBoundingSet=CAP_CHOWN
+LimitFSIZE=2M

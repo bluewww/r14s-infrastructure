@@ -1,0 +1,12 @@
+[Unit]
+Description=Schedule r14s-review and retry incomplete checks
+
+[Timer]
+OnBootSec=6min
+OnCalendar=*-*-* *:50:00 UTC
+AccuracySec=25s
+Persistent=yes
+Unit=r14s-review.service
+
+[Install]
+WantedBy=timers.target

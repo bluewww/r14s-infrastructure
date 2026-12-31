@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+[ "$RENEWED_LINEAGE" = "/etc/letsencrypt/live/mta-sts.r14s.ch" ] || exit 0
+/usr/sbin/nginx -t -q
+/usr/bin/systemctl reload nginx

@@ -1,0 +1,29 @@
+[Unit]
+Description=r14s configuration and delivery checks
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IBu /usr/local/lib/r14s-7b.py daily
+StateDirectory=r14s-review
+StateDirectoryMode=0755
+Environment=LC_ALL=C PATH=/usr/sbin:/usr/bin:/sbin:/bin
+TimeoutStartSec=8min
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LimitCORE=0
+Nice=15
+IOSchedulingClass=idle
+MemoryMax=220M
+TasksMax=48
+ProtectHome=read-only

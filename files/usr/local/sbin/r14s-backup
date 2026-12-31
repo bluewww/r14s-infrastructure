@@ -1,0 +1,121 @@
+"""Root-only restic jobs. The destination is fixed; no arbitrary restic arguments."""
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+BASE = Path('/var/lib/r14s-backup')
+ENDPOINT = 'https://s3.swiss-backup02.infomaniak.com'
+REPOSITORY = 's3:' + ENDPOINT + '/default/r14s/server'
+RESTIC = ['/usr/bin/restic', '--no-cache', '-o', 's3.bucket-lookup=path',
+          '-o', 's3.connections=2']
+HOST = 'r14s.ch'
+MAIL = ['/home', '/var/mail', '/var/lib/dovecot']
+FULL = MAIL + ['/etc', '/root', '/usr/local', '/var/www', '/var/lib/letsencrypt',
+               '/var/lib/spamassassin', '/var/spool/cron', '/var/lib/dpkg/status',
+               '/var/lib/apt/extended_states']
+PROBE = '/etc/mailname'
+EXCLUDES = ['/etc/.git', '/root/.cache', '/home/*/.cache', '/root/.aws',
+            '/home/*/.aws', '/home/*/r14s-audit-*.txt', '/home/*/.config/typ24/swiss-backup',
+            '/home/*/.config/r14s-backup', '/home/*/Mail/**/tmp/*']
+os.umask(0o077)
+
+
+def restic(*args, data=False):
+    creds = json.loads((BASE / 's3.json').read_text())
+    env = dict(PATH='/usr/sbin:/usr/bin:/sbin:/bin', HOME='/root',
+               RESTIC_REPOSITORY=REPOSITORY, RESTIC_PASSWORD_FILE=str(BASE / 'password'),
+               AWS_ACCESS_KEY_ID=creds['access_key'], AWS_SECRET_ACCESS_KEY=creds['secret_key'],
+               GOMAXPROCS='2', GOMEMLIMIT='350MiB')
+    p = subprocess.run(RESTIC + list(args), env=env, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if p.returncode:
+        # Never put credentials, filenames, or HTTP response text into the journal.
+        reason = next((label for term, label in [
+            (b'access denied', 'storage access denied'), (b'wrong password', 'password mismatch'),
+            (b'no space', 'out of space'), (b'already locked', 'repository busy'),
+            (b'no such host', 'DNS failure'), (b'certificate', 'TLS failure'),
+            (b'permission denied', 'file permission denied'), (b'already initialized', 'already initialized'),
+            (b'incomplete snapshot', 'incomplete snapshot')] if term in p.stderr.lower()), 'failed')
+        raise RuntimeError(f'restic {args[0]} {reason} (exit {p.returncode})')
+    if data:
+        return json.loads(p.stdout)
+
+
+def pin(initialize):
+    # Bind destructive maintenance to the repository created by this installer.
+    target = BASE / 'repository-id'
+    if not target.exists() and initialize:
+        try:
+            restic('init', '--repository-version', '2')
+        except RuntimeError:
+            # A previous run may have initialized but lost the network before pinning.
+            restic('cat', 'config', data=True)
+    repo_id = restic('cat', 'config', data=True)['id']
+    if not re.fullmatch('[a-f0-9]{64}', repo_id):
+        raise RuntimeError('invalid repository id')
+    if initialize and not target.exists():
+        with target.open('x') as file:
+            file.write(repo_id + '\n')
+    if target.read_text().strip() != repo_id:
+        raise RuntimeError('repository identity mismatch')
+
+
+def save(job):
+    paths = MAIL if job == 'mail' else FULL
+    if not all(Path(p).exists() for p in (MAIL + ['/home/bluew/Mail/Inbox', PROBE, '/etc/postfix', '/etc/dovecot', '/etc/postfix/dkim', '/etc/letsencrypt'])):
+        raise RuntimeError('required mail or configuration path missing')
+    opts = [arg for pat in EXCLUDES for arg in ('--exclude', pat)]
+    if job == 'full':
+        state = BASE / 'inventory'
+        state.mkdir(exist_ok=True)
+        for name, cmd in [('packages', ['dpkg-query', '-W']), ('manual', ['apt-mark', 'showmanual']),
+                          ('services', ['systemctl', 'list-unit-files', '--state=enabled', '--no-pager'])]:
+            with (state / name).open('wb') as out:
+                subprocess.run(cmd, check=True, stdout=out)
+        paths = paths + [str(state)]
+    restic('backup', '--host', HOST, '--tag', job, '--one-file-system', *opts,
+           *[p for p in paths if Path(p).exists()])
+
+
+def verify():
+    restic('check', '--read-data')
+    with tempfile.TemporaryDirectory(dir=BASE) as dest:
+        restic('restore', 'latest', '--host', HOST, '--tag', 'full',
+               '--target', dest, '--include', PROBE, '--verify')
+        copy = Path(dest) / PROBE.lstrip('/')
+        if copy.is_symlink() or copy.read_bytes() != Path(PROBE).read_bytes():
+            raise RuntimeError('restored mailname differs from live mailname')
+
+
+def run(job):
+    with (BASE / 'job.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        pin(job == 'initial')
+        if job == 'initial':
+            print('Uploading initial encrypted snapshot ...', flush=True)
+            save('full')
+            print('Checking all data and restoring a sample ...', flush=True)
+            verify()
+        elif job in ('full', 'mail'):
+            save(job)
+        elif job == 'check':
+            verify()
+        elif job == 'retention':
+            restic('check')
+            for tag in ('mail', 'full'):
+                restic('forget', '--host', HOST, '--tag', tag, '--group-by', 'host,tags',
+                       '--keep-last', '8' if tag == 'mail' else '2', '--keep-daily', '14',
+                       '--keep-weekly', '8', '--keep-monthly', '12', '--keep-yearly', '3')
+            restic('prune')
+        else:
+            raise RuntimeError('unknown backup job')
+        print(f'r14s {job} successful', flush=True)
+
+
+if __name__ == '__main__':
+    run(sys.argv[1])

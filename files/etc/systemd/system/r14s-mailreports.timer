@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily r14s aggregate mail report review
+[Timer]
+OnActiveSec=15min
+OnCalendar=*-*-* 08:00:00 Europe/Zurich
+Persistent=yes
+AccuracySec=1min
+[Install]
+WantedBy=timers.target

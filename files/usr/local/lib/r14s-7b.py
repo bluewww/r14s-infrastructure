@@ -1,0 +1,960 @@
+import collections
+import datetime
+import hashlib
+import json
+import os
+import pwd
+import re
+import socket
+import ssl
+import stat
+import subprocess
+import time
+from pathlib import Path
+
+unavailable = set()
+
+
+def run(tag, *args):
+    try:
+        p = subprocess.run(
+            args,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=20,
+            check=False,
+        )
+        if p.returncode == 0:
+            return p.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    unavailable.add(tag)
+    return ""
+
+
+def safe_file(path):
+    try:
+        st = path.lstat()
+        return stat.S_ISREG(st.st_mode) and st.st_uid == 0 and not st.st_mode & 0o022
+    except OSError:
+        return False
+
+
+def firewall():
+    result = {}
+    for permanent in (False, True):
+        tag = "permanent" if permanent else "runtime"
+
+        def fw(*flags, permanent=permanent, tag=tag):
+            return run(
+                tag, "firewall-cmd", *(["--permanent"] if permanent else []), *flags
+            )
+
+        rules = fw("--zone=public", "--list-all")
+        fields = {
+            name: v.strip()
+            for name, v in re.findall(r"^  ([\w-]+):[ \t]*(.*)$", rules, re.MULTILINE)
+        }
+        services = set(fields.get("services", "").split())
+        known = {
+            "dhcpv6-client",
+            "http",
+            "https",
+            "imap",
+            "imaps",
+            "smtp",
+            "smtp-submission",
+            "smtps",
+            "ssh",
+            "cockpit",
+            "pcp",
+            "pcp-pmcd",
+            "pcp-pmproxy",
+        }
+        info = {
+            "services": sorted(services & known),
+            "additional_services": len(services - known),
+            "simple_ports": re.findall(
+                r"\b\d{1,5}(?:-\d{1,5})?/(?:tcp|udp)\b", fields.get("ports", "")
+            ),
+            "other_openings": {
+                k: bool(fields.get(k))
+                for k in ("source-ports", "protocols", "forward-ports", "sources")
+            },
+            "rich_rule_count": len(
+                fw("--zone=public", "--list-rich-rules").splitlines()
+            ),
+            "direct_rules": len(fw("--direct", "--get-all-rules").splitlines()),
+            "policies": len(fw("--get-policies").split()),
+            "forwarding": fields.get("forward") == "yes",
+            "masquerade": fields.get("masquerade") == "yes",
+            "target_default": fields.get("target") == "default",
+        }
+        if not permanent:
+            info["default_public"] = fw("--get-default-zone") == "public"
+            info["active_nonpublic"] = sum(
+                not line.startswith(" ") and line.strip() != "public"
+                for line in fw("--get-active-zones").splitlines()
+            )
+        result[tag] = info
+    raw = run("nftables", "nft", "-n", "list", "ruleset")
+    allow = sorted({int(v) for v in re.findall(r"\btcp dport (\d+) accept\b", raw)})
+    result["nft"] = {
+        "simple_tcp_accepts": allow,
+        "nat_rules": len(
+            re.findall(r"(?m)^\s*(?:[^\n]+ )?(?:masquerade|dnat to|snat to)\b", raw)
+        ),
+        "pcp_port_in_accept_rule": any(
+            re.search(r"\b4432[123]\b", line) and "accept" in line
+            for line in raw.splitlines()
+        ),
+        "input_hooks": input_hooks(raw),
+        "forward_hooks": len(re.findall("hook forward ", raw)),
+        "public_input_chain": "filter_IN_public_allow" in raw,
+        "fail2ban_ssh": "f2b-sshd" in raw,
+    }
+    return result
+
+
+def ssh():
+    raw = run("sshd", "/usr/sbin/sshd", "-T")
+    wanted = "passwordauthentication kbdinteractiveauthentication pubkeyauthentication permitrootlogin allowagentforwarding allowtcpforwarding allowstreamlocalforwarding disableforwarding x11forwarding gatewayports permittunnel permitopen permitlisten maxauthtries"
+    allow = {
+        "yes",
+        "no",
+        "local",
+        "remote",
+        "any",
+        "none",
+        "prohibit-password",
+        "forced-commands-only",
+        "clientspecified",
+    }
+    result = {}
+    for line in raw.splitlines():
+        k, _, v = line.partition(" ")
+        if k in wanted.split():
+            result[k] = v if v in allow or v.isdecimal() else "restricted-or-other"
+    files = [
+        Path("/etc/ssh/sshd_config"),
+        *Path("/etc/ssh/sshd_config.d").glob("*.conf"),
+    ]
+    result["match_blocks"] = sum(
+        len(
+            re.findall(
+                r"^\s*Match\s+",
+                p.read_text(errors="replace"),
+                re.IGNORECASE | re.MULTILINE,
+            )
+        )
+        for p in files
+        if safe_file(p)
+    )
+    return result
+
+
+def renewal():
+    info = {}
+    root = Path("/etc/letsencrypt")
+    for n in ("r14s.ch", "mail.r14s.ch", "mta-sts.r14s.ch"):
+        conf = root / "renewal" / (n + ".conf")
+        if not safe_file(conf):
+            unavailable.add("renewal-" + n)
+            continue
+        lines = conf.read_text(errors="replace").splitlines()
+        hook = " ".join(
+            l.lower() for l in lines if re.match(r"^\s*(deploy_hook|renew_hook)\s*=", l)
+        )
+        info[n] = {
+            "webroot": any(
+                re.match(r"^authenticator\s*=\s*webroot\s*$", l) for l in lines
+            ),
+            "nginx_plugin": any(
+                re.match(r"^authenticator\s*=\s*nginx\s*$", l) for l in lines
+            ),
+            "postfix_hook": "postfix" in hook,
+            "dovecot_hook": "dovecot" in hook,
+            "sts_hook": "r14s-mta-sts" in hook,
+        }
+    hook = root / "renewal-hooks/deploy/r14s-mta-sts"
+    info["sts_dedicated_nginx_hook"] = (
+        safe_file(hook)
+        and os.access(hook, os.X_OK)
+        and all(
+            v in hook.read_text()
+            for v in ["RENEWED_LINEAGE", "mta-sts.r14s.ch", "reload nginx"]
+        )
+    )
+    return info
+
+
+DOMAIN = "r14s.ch"
+MX = "mail.r14s.ch"
+
+
+def regular(path, owner=0):
+    try:
+        s = path.lstat()
+        return stat.S_ISREG(s.st_mode) and s.st_uid == owner and not s.st_mode & 0o022
+    except OSError:
+        return False
+
+
+def dkim():
+    table = Path("/etc/postfix/dkim/keytable")
+    if not regular(table):
+        raise ValueError
+    entries = [
+        row.split()[1].split(":", 2)
+        for row in table.read_text().splitlines()
+        if row.strip() and not row.lstrip().startswith("#")
+    ]
+    keys = [Path(k[2]) for k in entries if k[:2] == [DOMAIN, "mail"]]
+    if len(keys) != 1:
+        raise ValueError
+    key = keys[0]
+    if (
+        not key.is_absolute()
+        or key.resolve(strict=True) != key
+        or not key.is_relative_to(table.parent)
+    ):
+        raise ValueError
+    user = pwd.getpwnam("opendkim")
+    if not (regular(key, user.pw_uid) or regular(key)):
+        raise ValueError
+    # The standard validator runs as the signing account. No key bytes are
+    # returned to this script, and all diagnostic text stays on the server.
+    proc = subprocess.run(
+        [
+            "/usr/sbin/opendkim-testkey",
+            "-x",
+            "/dev/null",
+            "-d",
+            DOMAIN,
+            "-s",
+            "mail",
+            "-k",
+            str(key),
+            "-vvv",
+        ],
+        user=user.pw_uid,
+        group=user.pw_gid,
+        extra_groups=[],
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
+        timeout=25,
+        check=False,
+    )
+    output = (proc.stdout + proc.stderr).lower()
+    return {
+        "test_success": proc.returncode == 0 and b"key ok" in output,
+        "validator_reports_mismatch": b"mismatch" in output
+        or b"do not match" in output,
+        "validator_reports_unsigned_dns": b"key not secure" in output,
+        "validator_access_problem": b"permission denied" in output,
+        "key_world_readable": bool(key.stat().st_mode & 4),
+        "key_group_readable": bool(key.stat().st_mode & 32),
+        "key_owned_by_signer": key.stat().st_uid == user.pw_uid,
+    }
+
+
+def matches(path, pin):
+    return (
+        path.resolve() == path
+        and safe_file(path)
+        and path.stat().st_size < 2000000
+        and hashlib.sha256(path.read_bytes()).hexdigest() == pin
+    )
+
+
+def baseline():
+    data = {
+        "matches_source": {name: matches(Path(name), pin) for name, pin in PINS.items()}
+    }
+    for job in ("host", "backup"):
+        path = Path("/var/lib/r14s-monitor") / (job + ".url")
+        data[job + "_credential_private"] = (
+            path.resolve() == path
+            and safe_file(path)
+            and not path.stat().st_mode & 0o077
+            and path.stat().st_size > 0
+        )
+    units = {}
+    for name in (
+        "r14s-monitor-host",
+        "r14s-monitor-backup",
+        "r14s-mailreports",
+        "bluew-disk-check",
+        "rsnapshot-daily",
+        "rsnapshot-weekly",
+        "certbot",
+        "etckeeper",
+        *("r14s-backup-" + j for j in ("mail", "full", "retention", "check")),
+    ):
+        unit = name + ".timer"
+        row = run(
+            unit,
+            "systemctl",
+            "show",
+            unit,
+            "-p",
+            "ActiveState,UnitFileState,NeedDaemonReload,DropInPaths,NextElapseUSecRealtime",
+        )
+        props = dict(line.split("=", 1) for line in row.splitlines() if "=" in line)
+        units[name] = {
+            "active": props.get("ActiveState") == "active",
+            "enabled": props.get("UnitFileState") == "enabled",
+            "scheduled": props.get("NextElapseUSecRealtime", "")
+            not in ("", "n/a", "infinity"),
+            "reload_pending": props.get("NeedDaemonReload") == "yes",
+            "overrides": len(props.get("DropInPaths", "").split()),
+        }
+    data["timers"] = units
+    extra = {}
+    for name in (
+        "r14s-monitor-host",
+        "r14s-monitor-backup",
+        "r14s-health",
+        "r14s-kernel-check",
+        "r14s-mailreports",
+        "r14s-mailreports-scan",
+        "bluew-disk-check",
+        "r14s-backup@mail",
+        "r14s-backup@full",
+        "r14s-backup@check",
+        "r14s-backup@retention",
+        "rsnapshot@daily",
+        "rsnapshot@weekly",
+    ):
+        unit = name + ".service"
+        row = run(
+            unit,
+            "systemctl",
+            "show",
+            unit,
+            "-p",
+            "User,NeedDaemonReload,DropInPaths,FragmentPath",
+        )
+        props = dict(line.split("=", 1) for line in row.splitlines() if "=" in line)
+        extra[name] = {
+            "root": props.get("User") in ("", "root"),
+            "reload_pending": props.get("NeedDaemonReload") == "yes",
+            "unreviewed_overrides": sum(
+                f not in PINS for f in props.get("DropInPaths", "").split()
+            ),
+            "fragment_known": props.get("FragmentPath") in PINS,
+        }
+    data["services"] = extra
+    return data
+
+
+def policies():
+    out = {}
+    for key, allowed in {
+        "ssl": ["yes", "required", "no"],
+        "disable_plaintext_auth": ["yes", "no"],
+        "ssl_min_protocol": ["TLSv1.2", "TLSv1.3"],
+        "auth_mechanisms": ["plain", "plain login", "login plain"],
+    }.items():
+        value = run("dovecot-" + key, "/usr/bin/doveconf", "-h", key)
+        out[key] = value if value in allowed else "other-or-unavailable"
+    for key in ("passdb", "userdb"):
+        text = run("dovecot-" + key, "/usr/bin/doveconf", "-n", key)
+        out[key + "_pam"] = bool(re.search(r"(?m)^\s*driver\s*=\s*pam\s*$", text))
+        out[key + "_drivers"] = len(re.findall(r"(?m)^\s*driver\s*=", text))
+    out["mail_tls_only_auth"] = (
+        run("postconf", "/usr/sbin/postconf", "-h", "smtpd_tls_auth_only") == "yes"
+    )
+    out["postfix_sender_map"] = (
+        run("postconf", "/usr/sbin/postconf", "-h", "smtpd_sender_login_maps")
+        == "pcre:/etc/postfix/login_maps.pcre"
+    )
+    out["virtual_db_not_older"] = (
+        Path("/etc/postfix/virtual.db").stat().st_mtime_ns
+        >= Path("/etc/postfix/virtual").stat().st_mtime_ns
+    )
+    for proto, flags in (("tcp", "-Hlnt"), ("udp", "-Hlnu")):
+        rows = run("sockets", "ss", flags).splitlines()
+        out["non_loopback_" + proto] = sorted(
+            {
+                int(addr[-1])
+                for row in rows
+                if len(row.split()) >= 5
+                and (addr := row.split()[3].rsplit(":", 1))
+                and addr[0] != "[::1]"
+                and not addr[0].startswith("127.")
+                and addr[-1].isdecimal()
+            }
+        )
+    return out
+
+
+def mail_size():
+    # Drop privileges before traversing the mailbox. du only reads metadata.
+    u = pwd.getpwnam("bluew")
+    path = Path("/home/bluew/Mail")
+    if path.resolve() == path and path.is_dir() and path.stat().st_uid == u.pw_uid:
+        proc = subprocess.run(
+            ["/usr/bin/ionice", "-c", "3", "/usr/bin/du", "-xsm", "--", str(path)],
+            check=False,
+            user=u.pw_uid,
+            group=u.pw_gid,
+            extra_groups=[],
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=30,
+        )
+        if not proc.returncode:
+            return {"mail": int(proc.stdout.split()[0])}
+    unavailable.add("mail-size")
+    return {}
+
+
+
+EXPECTED={'Firewall': {'nft': {'forward_hooks': 1, 'input_hooks': 1, 'nat_rules': 0, 'pcp_port_in_accept_rule': False, 'public_input_chain': True, 'simple_tcp_accepts': [22, 25, 80, 143, 443, 465, 587, 993]}, 'permanent': {'additional_services': 0, 'direct_rules': 0, 'forwarding': False, 'masquerade': False, 'other_openings': {'forward-ports': False, 'protocols': False, 'source-ports': False, 'sources': False}, 'policies': 1, 'rich_rule_count': 0, 'services': ['dhcpv6-client', 'http', 'https', 'imap', 'imaps', 'smtp', 'smtp-submission', 'smtps', 'ssh'], 'simple_ports': [], 'target_default': True}, 'runtime': {'active_nonpublic': 0, 'additional_services': 0, 'default_public': True, 'direct_rules': 0, 'forwarding': False, 'masquerade': False, 'other_openings': {'forward-ports': False, 'protocols': False, 'source-ports': False, 'sources': False}, 'policies': 1, 'rich_rule_count': 0, 'services': ['dhcpv6-client', 'http', 'https', 'imap', 'imaps', 'smtp', 'smtp-submission', 'smtps', 'ssh'], 'simple_ports': [], 'target_default': True}}, 'SSH': {'allowagentforwarding': 'no', 'allowstreamlocalforwarding': 'local', 'allowtcpforwarding': 'no', 'disableforwarding': 'no', 'gatewayports': 'no', 'kbdinteractiveauthentication': 'no', 'match_blocks': 0, 'maxauthtries': '6', 'passwordauthentication': 'no', 'permitlisten': 'any', 'permitopen': 'any', 'permitrootlogin': 'no', 'permittunnel': 'no', 'pubkeyauthentication': 'yes', 'x11forwarding': 'no'}, 'Mail and ports': {'auth_mechanisms': 'plain login', 'disable_plaintext_auth': 'yes', 'mail_tls_only_auth': True, 'non_loopback_tcp': [22, 25, 80, 143, 443, 465, 587, 993], 'non_loopback_udp': [], 'passdb_drivers': 1, 'passdb_pam': True, 'postfix_sender_map': True, 'ssl': 'required', 'ssl_min_protocol': 'TLSv1.2', 'userdb_drivers': 1, 'userdb_pam': False, 'virtual_db_not_older': True}, 'Renewal hooks': {'mail.r14s.ch': {'dovecot_hook': True, 'nginx_plugin': True, 'postfix_hook': True, 'sts_hook': False, 'webroot': False}, 'mta-sts.r14s.ch': {'dovecot_hook': False, 'nginx_plugin': False, 'postfix_hook': False, 'sts_hook': True, 'webroot': True}, 'r14s.ch': {'dovecot_hook': True, 'nginx_plugin': True, 'postfix_hook': True, 'sts_hook': False, 'webroot': False}, 'sts_dedicated_nginx_hook': True}}
+PINS={}
+"""Scheduled review. The launcher adds selected read-only audit functions and expected settings."""
+
+import ipaddress
+import math
+import runpy
+import statistics
+import sys
+import tempfile
+from zoneinfo import ZoneInfo
+
+LIB = Path("/usr/local/lib")
+MANIFEST = LIB / "r14s-7b-baseline.json"
+HOSTDIR = Path("/var/lib/r14s-review")
+REPODIR = Path("/var/lib/r14s-restore-check")
+NOW = int(time.time())
+DAY = 86400
+Z = ZoneInfo("Europe/Zurich")
+BOOT = Path("/proc/sys/kernel/random/boot_id")
+JAILS = ("sshd", "postfix", "postfix-sasl", "dovecot")
+
+
+def get(path):
+    if not path.exists():
+        return {}
+    if path.resolve() != path or not safe_file(path) or path.stat().st_size > 262144:
+        raise ValueError
+    return json.loads(path.read_bytes())
+
+
+def store(path, data, mode=0o600):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+        try:
+            f.write(json.dumps(data, sort_keys=True).encode())
+            f.flush()
+            if mode == 0o640:
+                os.fchown(f.fileno(), 0, pwd.getpwnam("bluew").pw_gid)
+            os.fchmod(f.fileno(), mode)
+            os.fsync(f.fileno())
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def output(*args, **kw):
+    return subprocess.run(
+        args,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        check=True,
+        text=True,
+        timeout=kw.pop("timeout", 25),
+        **kw,
+    ).stdout.strip()
+
+
+def restricted():
+    u = pwd.getpwnam("nobody")
+    return dict(
+        user=u.pw_uid,
+        group=u.pw_gid,
+        extra_groups=[],
+        env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/", "LC_ALL": "C"},
+    )
+
+
+def alias_check():
+    table = Path("/etc/postfix/virtual")
+    login = table.with_name("login_maps.pcre")
+    if not all(matches(f, PINS[str(f)]) for f in (table, login)):
+        return False
+    addresses = {
+        fields[0]
+        for line in table.read_text().splitlines()
+        if len(fields := line.partition("#")[0].split()) == 2 and fields[1] == "bluew"
+    }
+
+    def query(addr, db):
+        p = subprocess.run(
+            ["/usr/sbin/postmap", "-q", addr, db],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            check=False,
+            timeout=5,
+            **restricted(),
+        )
+        if p.returncode not in (0, 1):
+            raise ValueError
+        return p.stdout.strip() == b"bluew"
+
+    auth = {a for a in addresses if query(a, "pcre:" + str(login))}
+    return (
+        len(addresses) == 15
+        and len(auth) == 4
+        and "balasr@r14s.ch" in auth
+        and query("bluew@r14s.ch", "pcre:" + str(login))
+        and all(query(a, "hash:" + str(table)) for a in addresses)
+    )
+
+
+def input_hooks(raw):
+    # An iptables-nft INPUT hook appears after the first real ban. Ignore only
+    # filter tables where INPUT contains exclusively Fail2ban jumps.
+    count = raw.count("hook input ")
+    for table in re.findall(r"(?ms)^table ip6? filter \{(.*?)^\}", raw):
+        chain = re.search(r"(?ms)^\s*chain INPUT \{(.*?)^\s*\}", table)
+        if not chain:
+            continue
+        lines = [s.strip() for s in chain[1].splitlines() if s.strip()]
+        if (
+            len(lines) > 1
+            and "hook input " in lines[0]
+            and "policy accept" in lines[0]
+            and all(re.search(r'\bjump "?f2b-[\w-]+"?$', line) for line in lines[1:])
+        ):
+            count -= 1
+    return count
+
+
+def ban_rules(rules, ip, jail):
+    # Follow an INPUT jump to the ban rule, including the local logging variant.
+    jumps = set(re.findall(r"(?m)^-A INPUT .*?-j (f2b-[\w-]+)(?:\s|$)", rules))
+    for line in rules.splitlines():
+        parts = line.split()
+        if not (
+            len(parts) > 5
+            and parts[0] == "-A"
+            and parts[1] in jumps
+            and parts[1].lower() == "f2b-" + jail
+            and "-s" in parts
+            and "-j" in parts
+        ):
+            continue
+        if parts[parts.index("-s") + 1].split("/")[0] != str(ip):
+            continue
+        target = parts[parts.index("-j") + 1]
+        if target in {"DROP", "REJECT"} or (
+            target == parts[1] + "-log"
+            and re.search(
+                r"(?m)^-A " + re.escape(target) + r" .*?-j (?:REJECT|DROP)\b", rules
+            )
+        ):
+            return True
+    return False
+
+
+def jail_status(jail):
+    status = output("/usr/bin/fail2ban-client", "status", jail)
+    banned = int(re.search(r"Currently banned:\s*(\d+)", status)[1])
+    ips = [
+        ipaddress.ip_address(x)
+        for x in re.search(r"Banned IP list:[ \t]*(.*)", status)[1].split()
+    ]
+    if banned != len(ips):
+        raise ValueError
+    return ips
+
+
+def bans():
+    missing = []
+    count = 0
+    by_version = {}
+    for name in JAILS:
+        if (
+            "iptables"
+            not in output("/usr/bin/fail2ban-client", "get", name, "actions").lower()
+        ):
+            missing.append(name)
+            continue
+        ips = jail_status(name)
+        for ip in ips:
+            if ip.version not in by_version:
+                cmd = (
+                    "/usr/sbin/iptables-save"
+                    if ip.version == 4
+                    else "/usr/sbin/ip6tables-save"
+                )
+                by_version[ip.version] = output(cmd, "-t", "filter")
+            if not ban_rules(by_version[ip.version], ip, name):
+                if ip in jail_status(name):
+                    missing.append(name)
+                continue
+            count += 1
+    return sorted(set(missing)), count
+
+
+def forecast(history, key):
+    # Median of slopes spanning at least one week. A one-day spike should not trigger a forecast.
+    if len(history) < 14 or history[-1]["day"] - history[0]["day"] < 13:
+        return None
+    pairs = [
+        (a[key] - b[key]) / (b["day"] - a["day"])
+        for i, b in enumerate(history)
+        for a in history[:i]
+        if b["day"] - a["day"] >= 7
+    ]
+    if not pairs:
+        return None
+    rate = statistics.median(pairs)
+    return math.ceil(history[-1][key] / rate) if rate > 0 else None
+
+
+def storage(report):
+    fs = os.statvfs("/")
+    row = {
+        "day": datetime.datetime.fromtimestamp(NOW, Z).date().toordinal(),
+        "free": fs.f_bavail * fs.f_frsize // 1048576,
+        "inodes": fs.f_favail,
+    }
+    for name, path in (
+        ("snapshots", "/var/cache/rsnapshot"),
+        ("journal", "/var/log/journal"),
+        ("logs", "/var/log"),
+        ("packages", "/var/cache/apt/archives"),
+        ("lists", "/var/lib/apt/lists"),
+    ):
+        d = Path(path)
+        if not d.is_dir() or d.resolve() != d or d.stat().st_uid != 0:
+            raise ValueError
+        row[name] = int(
+            output("/usr/bin/du", "-xsm", "--", path, timeout=90).split()[0]
+        )
+    row["mail"] = mail_size()["mail"]
+    metrics = get(Path("/var/lib/r14s-health/metrics.json"))
+    if 0 <= NOW - metrics.get("stamp", 0) <= 30 * 3600:
+        for job in ("mail", "full", "daily", "weekly", "check"):
+            h = metrics.get("history", {})
+            if h.get("last_" + job):
+                row[job + "_run"] = [h["last_" + job], h.get("duration_" + job, 0)]
+    path = HOSTDIR / "history.json"
+    history = [
+        r for r in get(path).get("days", []) if 0 < row["day"] - r["day"] < 90
+    ] + [row]
+    store(path, {"days": history})
+    for job in ("mail", "full", "daily", "weekly", "check"):
+        samples = dict(r[job + "_run"] for r in history if job + "_run" in r)
+        times = [s for s in samples.values() if s > 0]
+        if len(times) >= 8 and times[-1] > max(60, 3 * statistics.median(times[:-1])):
+            report["review"].append(
+                [
+                    "Backup time",
+                    job.capitalize() + " job took over three times its usual duration.",
+                ]
+            )
+    report["storage"] = {
+        "samples": len(history),
+        "snapshots": row["snapshots"],
+        "mail": row["mail"],
+    }
+    for key, label in (("free", "Disk space"), ("inodes", "Free inodes")):
+        days = forecast(history, key)
+        if days is not None and days <= 30:
+            report["review"].append(
+                [label, f"At the recent rate, about {days} days remain."]
+            )
+    if len(history) > 1:
+        old = history[max(0, len(history) - 8)]
+        for key in ("snapshots", "mail", "logs", "packages", "lists"):
+            growth = row[key] - old[key]
+            if growth >= 256 and growth >= 0.1 * old[key]:
+                report["review"].append(
+                    [
+                        "Storage",
+                        f"{key.capitalize()} grew by {growth} MiB in {row['day'] - old['day']} days.",
+                    ]
+                )
+    if (
+        fs.f_bavail <= 0.1 * (fs.f_blocks - fs.f_bfree + fs.f_bavail)
+        or fs.f_favail <= 0.1 * fs.f_files
+    ):
+        report["critical"].append(["Storage", "Under 10% of space or inodes remains."])
+
+
+def certificate_checks(report):
+    probe = json.loads(
+        output(
+            "/usr/bin/python3",
+            "-IB",
+            str(LIB / "r14s-7b-network.py"),
+            timeout=210,
+            **restricted(),
+        )
+    )
+    for label in probe["failed"]:
+        report["critical"].append(["Network", label + " failed three checks."])
+    root = Path("/etc/letsencrypt")
+    for name, ports in (
+        (MX, (25, 465, 587, 143, 993)),
+        (DOMAIN, (443,)),
+        ("mta-sts." + DOMAIN, (443,)),
+    ):
+        folder = root / "live" / name
+        cert = (folder / "cert.pem").resolve(strict=True)
+        key = (folder / "privkey.pem").resolve(strict=True)
+        if not (
+            cert.parent == key.parent == root / "archive" / name
+            and safe_file(cert)
+            and safe_file(key)
+            and not key.stat().st_mode & 0o077
+        ):
+            report["critical"].append(
+                ["Certificate", name + " file permissions or path changed."]
+            )
+            continue
+        fp = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).hexdigest()
+        for port in ports:
+            tag = name + "/" + str(port)
+            if tag not in probe["failed"] and probe["ok"].get(tag) != fp:
+                report["critical"].append(
+                    ["Certificate", tag + " is serving a different certificate."]
+                )
+
+
+def drift(report):
+    checked = baseline()
+    changed = [path for path, ok in checked["matches_source"].items() if not ok]
+    if changed:
+        report["review"].append(
+            ["Files", "Review changes to " + ", ".join(changed[:10]) + "."]
+        )
+    for k in ("host", "backup"):
+        if not checked[k + "_credential_private"]:
+            report["critical"].append(
+                ["Monitoring", k.capitalize() + " credential is missing or exposed."]
+            )
+    for name, unit in checked["timers"].items():
+        if (
+            not unit["active"]
+            or not unit["enabled"]
+            or unit["reload_pending"]
+            or unit["overrides"] != int(name == "rsnapshot-weekly")
+        ):
+            report["critical"].append(["Timer", "Check " + name + ".timer."])
+    for name, unit in checked["services"].items():
+        expected_root = (
+            name.startswith(("r14s-backup@", "rsnapshot@")) or name == "r14s-health"
+        )
+        if (
+            unit["root"] != expected_root
+            or unit["reload_pending"]
+            or unit["unreviewed_overrides"]
+            or not unit["fragment_known"]
+        ):
+            report["critical"].append(
+                ["Service", "Check " + name + ".service and its overrides."]
+            )
+    for f in ("s3.json", "repository-id", "password"):
+        path = Path("/var/lib/r14s-backup") / f
+        if (
+            not safe_file(path)
+            or path.stat().st_mode & 0o077
+            or not path.stat().st_size
+        ):
+            report["critical"].append(
+                ["Backups", "Repository access files need attention."]
+            )
+            break
+    for unit in (
+        "ssh",
+        "firewalld",
+        "fail2ban",
+        "postfix@-",
+        "dovecot",
+        "opendkim",
+        "nginx",
+        "spamd",
+    ):
+        if run("services", "systemctl", "is-active", unit + ".service") != "active":
+            report["critical"].append(["Services", unit + " is not running."])
+    for label, fn in (
+        ("SSH", ssh),
+        ("Mail and ports", policies),
+        ("Renewal hooks", renewal),
+    ):
+        if fn() != EXPECTED[label]:
+            report["critical"].append(
+                [label, "Settings differ from the reviewed configuration."]
+            )
+    fw = firewall()
+    fw["nft"].pop("fail2ban_ssh", None)
+    if (
+        fw != EXPECTED["Firewall"]
+        or Path("/proc/sys/net/ipv4/ip_forward").read_text().strip() != "0"
+    ):
+        report["critical"].append(
+            ["Firewall", "Review open ports, forwarding and saved rules."]
+        )
+    if not alias_check():
+        report["critical"].append(
+            ["Aliases", "Check Postfix delivery and sender maps."]
+        )
+    apt = output("apt-config", "dump")
+    if any(
+        key + ' "' + value + '";' not in apt
+        for key, value in (
+            ("APT::Periodic::Update-Package-Lists", "1"),
+            ("APT::Periodic::Unattended-Upgrade", "1"),
+            ("Unattended-Upgrade::Automatic-Reboot", "true"),
+            ("Unattended-Upgrade::Automatic-Reboot-Time", "21:30"),
+        )
+    ):
+        report["review"].append(["Updates", "Update or reboot settings changed."])
+    if Path("/vmlinuz").resolve().name != "vmlinuz-" + os.uname().release:
+        report["review"].append(
+            [
+                "Kernel",
+                "Running kernel differs from the default boot image. Check for a pending reboot.",
+            ]
+        )
+    key = dkim()
+    if (
+        not key["test_success"]
+        or key["validator_reports_mismatch"]
+        or key["key_world_readable"]
+        or key["key_owned_by_signer"]
+    ):
+        report["critical"].append(
+            ["DKIM", "Check the signing key, access rights and DNS."]
+        )
+
+
+def review(report):
+    for label, fn in (
+        ("Configuration", drift),
+        ("Storage", storage),
+        ("DNS and TLS", certificate_checks),
+    ):
+        try:
+            fn(report)
+        except Exception as exc:
+            print("Incomplete", label, type(exc).__name__, flush=True)
+            report["critical"].append([label, "Check did not complete."])
+    for attempt in range(2):
+        try:
+            missing, count = bans()
+            if not missing:
+                report["bans_checked"] = count
+                break
+        except Exception:
+            missing = ["jail status"]
+        if attempt == 0:
+            time.sleep(3)
+        else:
+            report["critical"].append(
+                [
+                    "Fail2ban",
+                    "Check " + ", ".join(missing) + " and the matching firewall rules.",
+                ]
+            )
+    if unavailable:
+        report["critical"].append(
+            ["Checks", "Could not verify " + ", ".join(sorted(unavailable)) + "."]
+        )
+    report["boot"] = BOOT.read_text().strip()
+
+
+def recovery(report):
+    previous = get(REPODIR / "last.json")
+    verify = runpy.run_path(str(LIB / "r14s-7b-repository.py"))
+    try:
+        result = verify["verify"](previous, NOW)
+    except verify["Failure"] as exc:
+        report["critical"].append(["Recovery", str(exc)])
+        return
+    except BlockingIOError:
+        # Do not turn lock contention into a successful check.
+        print("Backup job busy. Keeping the last verification time.", flush=True)
+        return False
+    store(REPODIR / "last.json", result)
+    report["restore"] = result
+
+
+def due(kind, previous, now):
+    # The hourly timer also retries failures. Healthy reviews run once daily or on boot.
+    if not previous.get("ok") or previous["stamp"] > now:
+        return True
+    if kind == "daily":
+        if previous.get("boot") != BOOT.read_text().strip():
+            return True
+        local = datetime.datetime.fromtimestamp(now, Z)
+        target = local.replace(hour=6, minute=50, second=0, microsecond=0)
+        if target > local:
+            target -= datetime.timedelta(days=1)
+        return previous["stamp"] < target.timestamp()
+    midnight = now - now % DAY
+    target = max(
+        midnight + hour * 3600 + 45 * 60
+        for hour in (-6, 0, 6, 7, 12, 18)
+        if midnight + hour * 3600 + 45 * 60 <= now
+    )
+    return previous["stamp"] < target
+
+
+def main(kind):
+    global PINS
+    if (
+        os.geteuid() != 0
+        or socket.gethostname() != "trashbox"
+        or kind not in ("daily", "repo")
+    ):
+        raise SystemExit(2)
+    folder = HOSTDIR if kind == "daily" else REPODIR
+    if (
+        folder.resolve() != folder
+        or folder.stat().st_uid != 0
+        or folder.stat().st_mode & 0o022
+    ):
+        raise SystemExit(2)
+    os.umask(0o077)
+    if not due(kind, get(folder / "status.json"), NOW):
+        return
+    report = {"stamp": NOW, "critical": [], "review": []}
+    try:
+        PINS = get(MANIFEST)
+        if len(PINS) < 40:
+            raise ValueError
+        if kind == "daily":
+            review(report)
+        elif recovery(report) is False:
+            return
+    except Exception as exc:
+        print("Incomplete", kind, type(exc).__name__, flush=True)
+        report["critical"].append(
+            ["Checks", "Could not finish the " + kind + " check."]
+        )
+    health = {"stamp": NOW, "ok": not report["critical"]}
+    if kind == "daily":
+        health["boot"] = report.get("boot", "")
+    store(folder / "report.json", report, 0o640)
+    store(folder / "status.json", health, 0o644)
+    print(
+        "Verification",
+        kind,
+        "problems",
+        len(report["critical"]),
+        "review",
+        len(report["review"]),
+        flush=True,
+    )
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

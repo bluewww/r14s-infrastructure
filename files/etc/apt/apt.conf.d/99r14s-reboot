@@ -1,0 +1,2 @@
+// 21:30 New York is normally 03:30 in Zurich.
+Unattended-Upgrade::Automatic-Reboot-Time "21:30";

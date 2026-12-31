@@ -1,0 +1,11 @@
+[Unit]
+Description=Check r14s host every 5 minutes
+
+[Timer]
+OnCalendar=*-*-* *:00/5:00 UTC
+AccuracySec=5s
+Persistent=true
+Unit=r14s-monitor-host.service
+
+[Install]
+WantedBy=timers.target

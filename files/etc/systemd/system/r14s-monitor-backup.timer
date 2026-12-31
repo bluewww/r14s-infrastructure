@@ -1,0 +1,11 @@
+[Unit]
+Description=Check r14s backup every 15 minutes
+
+[Timer]
+OnCalendar=*-*-* *:00/15:00 UTC
+AccuracySec=5s
+Persistent=true
+Unit=r14s-monitor-backup.service
+
+[Install]
+WantedBy=timers.target

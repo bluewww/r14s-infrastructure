@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<zone>
+  <short>Public</short>
+  <service name="dhcpv6-client"/>
+  <service name="http"/>
+  <service name="https"/>
+  <service name="imap"/>
+  <service name="imaps"/>
+  <service name="smtp"/>
+  <service name="smtp-submission"/>
+  <service name="smtps"/>
+  <service name="ssh"/>
+</zone>

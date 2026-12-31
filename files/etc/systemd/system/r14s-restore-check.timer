@@ -1,0 +1,12 @@
+[Unit]
+Description=Schedule r14s-restore-check and retry incomplete checks
+
+[Timer]
+OnBootSec=12min
+OnCalendar=*-*-* *:47:00 UTC
+AccuracySec=25s
+Persistent=yes
+Unit=r14s-restore-check.service
+
+[Install]
+WantedBy=timers.target

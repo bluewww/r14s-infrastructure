@@ -1,0 +1,434 @@
+"""Monitor r14s.ch. All diagnostic details stay on the host."""
+
+import datetime as dt
+import http.client
+import json
+import os
+import re
+import smtplib
+import socket
+import ssl
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
+
+MAIL = "mail.r14s.ch"
+DAY = 86400
+HOUR = 3600
+SERVICES = (
+    "postfix@-",
+    "dovecot",
+    "opendkim",
+    "spamd",
+    "nginx",
+    "ssh",
+    "firewalld",
+    "fail2ban",
+    "systemd-timesyncd",
+)
+UPDATES = ("apt-daily", "apt-daily-upgrade", "certbot")
+RESTIC = {"mail": 8, "full": 30, "check": 192, "retention": 192}
+LOCAL = {"daily": 30, "weekly": 192}
+URL = re.compile(
+    r"https://(?:uptime\.betterstack\.com|incidents\.betterstack\.com|betteruptime\.com)/api/v1/heartbeat/[a-zA-Z0-9_-]{8,}"
+)
+PORTS = (25, 465, 587, 993, 443)
+CHECK_ERRORS = (
+    OSError,
+    ValueError,
+    KeyError,
+    TypeError,
+    subprocess.SubprocessError,
+    http.client.HTTPException,
+    smtplib.SMTPException,
+)
+
+
+class ProbeError(ValueError):
+    """Only fixed diagnostic labels, never command output."""
+
+
+def cmd(*args):
+    try:
+        result = subprocess.run(
+            args, timeout=12, stdin=subprocess.DEVNULL, capture_output=True, check=False
+        )
+    except subprocess.TimeoutExpired:
+        raise ProbeError("timeout") from None
+    except OSError as exc:
+        raise ProbeError(f"os-error-{exc.errno}") from None
+    if result.returncode:
+        for pattern, reason in (
+            (b"Failed to connect to bus", "bus-connection"),
+            (b"Permission denied", "permission-denied"),
+            (b"Access denied", "access-denied"),
+            (b"not found", "not-found"),
+        ):
+            if pattern in result.stderr:
+                raise ProbeError(reason)
+        raise ProbeError(f"exit-{result.returncode}")
+    return result.stdout.decode("utf-8", "replace").strip()
+
+
+def require(value):
+    if not value:
+        raise ValueError("check failed")
+
+
+def collect(checks):
+    failures = []
+    for name, check in checks:
+        try:
+            check()
+        except ProbeError as exc:
+            failures.append(f"{name}-{exc}")
+        except CHECK_ERRORS:
+            failures.append(name)
+    return failures
+
+
+def tls_check(port, external=False):
+    name = "r14s.ch" if port == 443 else MAIL
+    addr = name if external else "127.0.0.1"
+    ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+
+    def certificate(s):
+        cert = s.getpeercert()
+        require(ssl.cert_time_to_seconds(cert["notAfter"]) - time.time() > 14 * DAY)
+
+    if port == 25 or port == 587:
+        # Connect to loopback for service checks while using the public TLS name.
+        smtp = smtplib.SMTP(timeout=6, local_hostname="r14s.ch")
+        try:
+            require(smtp.connect(addr, port)[0] == 220)
+            require(smtp.ehlo()[0] == 250)
+            require(smtp.has_extn("starttls") and not smtp.has_extn("auth"))
+            smtp._host = name  # SNI and hostname validation when using loopback
+            require(smtp.starttls(context=ctx)[0] == 220)
+            certificate(smtp.sock)
+            require(smtp.ehlo()[0] == 250)
+            if port == 587:
+                require(smtp.has_extn("auth"))
+            smtp.quit()
+        finally:
+            smtp.close()
+    else:
+        with (
+            socket.create_connection((addr, port), timeout=6) as sock,
+            ctx.wrap_socket(sock, server_hostname=name) as tls,
+        ):
+            certificate(tls)
+            if port == 465:
+                with tls.makefile("rb") as stream:
+                    require(stream.readline(2048).startswith(b"220"))
+                    tls.sendall(b"EHLO r14s.ch\r\n")
+                    auth = False
+                    for _ in range(60):
+                        line = stream.readline(2048).upper()
+                        require(line.startswith(b"250"))
+                        auth |= line[4:].startswith(b"AUTH ")
+                        if line.startswith(b"250 "):
+                            break
+                    require(auth and line.startswith(b"250 "))
+                    tls.sendall(b"QUIT\r\n")
+                    stream.readline(2048)
+            elif port == 993:
+                with tls.makefile("rb") as stream:
+                    require(stream.readline(4096).upper().startswith(b"* OK"))
+                    tls.sendall(b"A1 LOGOUT\r\n")
+                    stream.readline(4096)
+
+
+def network(external=False):
+    return collect([(f"tls-{p}", lambda p=p: tls_check(p, external)) for p in PORTS])
+
+
+def check_queue():
+    jobs = [json.loads(line) for line in cmd("/usr/sbin/postqueue", "-j").splitlines()]
+    require(len(jobs) <= 20)
+    require(
+        not any(
+            j["queue_name"] == "deferred"
+            and time.time() - int(j["arrival_time"]) > HOUR
+            for j in jobs
+        )
+    )
+
+
+def filesystem():
+    s = os.statvfs("/")
+    require(s.f_bavail > 0.15 * (s.f_blocks - s.f_bfree + s.f_bavail))
+    require(s.f_files == 0 or s.f_favail > 0.15 * s.f_files)
+
+
+def check_units(names):
+    raw = cmd(
+        "/usr/bin/systemctl",
+        "--system",
+        "show",
+        "--no-pager",
+        "-p",
+        "Id,ActiveState,Result,ExecMainExitTimestamp",
+        *names,
+    )
+    units = {}
+    for block in raw.split("\n\n"):
+        props = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        if "Id" not in props:
+            raise ProbeError("missing-id")
+        units[props["Id"]] = props
+    return units
+
+
+def running(props):
+    require(props["ActiveState"] in ("active", "reloading"))
+
+
+def fresh(stamp, hours):
+    require(-300 <= time.time() - stamp <= hours * HOUR)
+
+
+def failed_units():
+    # The backup heartbeat reports backup problems. A duplicate outage warning
+    # would obscure whether the mail service itself was also affected.
+    lines = cmd(
+        "/usr/bin/systemctl",
+        "--system",
+        "--failed",
+        "--no-legend",
+        "--plain",
+        "--no-pager",
+    )
+    for line in lines.splitlines():
+        unit = line.split()[0]
+        if not unit.startswith(("r14s-monitor-", "r14s-backup@", "rsnapshot@")):
+            raise ValueError("failed unit")
+
+
+def sts():
+    name = "mta-sts.r14s.ch"
+    with (
+        socket.create_connection(("127.0.0.1", 443), timeout=6) as raw,
+        ssl.create_default_context().wrap_socket(raw, server_hostname=name) as sock,
+    ):
+        require(
+            ssl.cert_time_to_seconds(sock.getpeercert()["notAfter"]) - time.time()
+            > 14 * DAY
+        )
+        sock.sendall(
+            b"GET /.well-known/mta-sts.txt HTTP/1.1\r\nHost: mta-sts.r14s.ch\r\nConnection: close\r\n\r\n"
+        )
+        with http.client.HTTPResponse(sock) as resp:
+            resp.begin()
+            require(
+                resp.status == 200 and resp.headers.get_content_type() == "text/plain"
+            )
+            require(
+                resp.read(1024).replace(b"\r\n", b"\n")
+                == b"version: STSv1\nmode: testing\nmx: mail.r14s.ch\nmax_age: 86400\n"
+            )
+
+
+def report_runs():
+    # Use trusted journal metadata for health, never user-owned mail or report files.
+    for unit in ("r14s-mailreports-scan.service", "r14s-mailreports.service"):
+        fresh(journal_time(unit), 30)
+    now = time.time()
+    local = dt.datetime.fromtimestamp(now, ZoneInfo("Europe/Zurich"))
+    due = (local - dt.timedelta(days=local.weekday())).replace(
+        hour=8, minute=0, second=0, microsecond=0
+    )
+    if local < due + dt.timedelta(hours=2):
+        due -= dt.timedelta(days=7)
+    if (
+        Path("/etc/systemd/system/r14s-mailreports.timer").stat().st_mtime
+        < due.timestamp()
+    ):
+        record = cmd(
+            "/usr/bin/journalctl",
+            "--system",
+            "--quiet",
+            "--no-pager",
+            "-n",
+            "1",
+            "-o",
+            "json",
+            "--output-fields=__REALTIME_TIMESTAMP",
+            "_SYSTEMD_UNIT=r14s-mailreports.service",
+            "MESSAGE=r14s weekly summary submitted",
+        )
+        require(
+            record
+            and int(json.loads(record)["__REALTIME_TIMESTAMP"]) / 1e6 >= due.timestamp()
+        )
+
+
+def maintenance():
+    status = json.loads(Path("/var/lib/r14s-health/status.json").read_text())
+    fresh(status["stamp"], 30)
+    require(not status["partial"] and not status["upgrade_errors"])
+    for unit, limit in (
+        ("certbot.service", 36),
+        ("logrotate.service", 48),
+        ("apt-daily-upgrade.service", 48),
+        ("spamassassin-maintenance.service", 48),
+        ("etckeeper.service", 48),
+    ):
+        fresh(journal_time(unit), limit)
+
+
+def host():
+    services = [s + ".service" for s in SERVICES]
+    timers = [s + ".timer" for s in UPDATES] + [
+        "bluew-disk-check.timer",
+        "r14s-mailreports.timer",
+        "logrotate.timer",
+        "spamassassin-maintenance.timer",
+        "etckeeper.timer",
+    ]
+    units = check_units(services + timers)
+    checks = [(s, lambda s=s: running(units[s])) for s in services + timers]
+    checks += [
+        ("mta-sts", sts),
+        ("disk-or-inodes", filesystem),
+        ("mail-queue", check_queue),
+        (
+            "clock",
+            lambda: require(
+                cmd("/usr/bin/timedatectl", "show", "-p", "NTPSynchronized", "--value")
+                == "yes"
+            ),
+        ),
+        ("failed-units", failed_units),
+    ]
+    for name in ("update", "unattended-upgrades"):
+        path = Path("/var/lib/apt/periodic") / (name + "-stamp")
+        checks.append(
+            (name + "-stale", lambda path=path: fresh(path.stat().st_mtime, 48))
+        )
+    return collect(checks) + network()
+
+
+def result_time(props):
+    if props.get("Result") != "success" or props.get("ActiveState") != "inactive":
+        return 0
+    text = props.get("ExecMainExitTimestamp", "")
+    return int(cmd("/usr/bin/date", "-d", text, "+%s")) if text else 0
+
+
+def journal_time(unit):
+    # Only ask for the timestamp of a completed one-shot, never general log text.
+    if not unit.startswith("r14s-backup@"):
+        match = [
+            "_PID=1",
+            "UNIT=" + unit,
+            "MESSAGE_ID=39f53479d3a045ac8e11786248231fbf",
+        ]
+    else:
+        job = unit.split("@")[1].split(".")[0]
+        match = ["_SYSTEMD_UNIT=" + unit, "MESSAGE=r14s " + job + " successful"]
+    line = cmd(
+        "/usr/bin/journalctl",
+        "--system",
+        "--quiet",
+        "--no-pager",
+        "-n",
+        "1",
+        "-o",
+        "json",
+        "--output-fields=__REALTIME_TIMESTAMP",
+        *match,
+    )
+    return int(json.loads(line)["__REALTIME_TIMESTAMP"]) / 1e6 if line else 0
+
+
+def backups():
+    jobs = [("rsnapshot", k, v) for k, v in LOCAL.items()]
+    jobs.extend(("r14s-backup", k, v) for k, v in RESTIC.items())
+    names = [f"{prefix}@{job}.service" for prefix, job, _ in jobs]
+    names += [f"{prefix}-{job}.timer" for prefix, job, _ in jobs]
+    units = check_units(names)
+
+    def evaluate(prefix, job, hours):
+        running(units[f"{prefix}-{job}.timer"])
+        unit = f"{prefix}@{job}.service"
+        props = units[unit]
+        require(props["ActiveState"] != "failed" and props["Result"] == "success")
+        stamp = result_time(props) or journal_time(unit)
+        if not stamp and prefix == "r14s-backup":
+            # The initial job included a full backup, integrity check and sample
+            # restore. Allow one schedule interval for the first maintenance run.
+            stamp = journal_time("r14s-backup@initial.service")
+        require(stamp > 0)
+        fresh(stamp, hours)
+
+    return collect(
+        [
+            (prefix + "-" + job, lambda p=prefix, j=job, h=hours: evaluate(p, j, h))
+            for prefix, job, hours in jobs
+        ]
+        + [("report-overdue", report_runs), ("maintenance", maintenance)]
+    )
+
+
+def send(path):
+    url = path.read_text().strip()
+    require(URL.fullmatch(url))
+    parts = urlsplit(url)
+    conn = http.client.HTTPSConnection(parts.hostname, timeout=10)
+    try:
+        conn.request("GET", parts.path)
+        response = conn.getresponse()
+        require(200 <= response.status < 300)
+    finally:
+        conn.close()
+
+
+def assurance(job):
+    host_job = job == "host"
+    name = "r14s-review" if host_job else "r14s-restore-check"
+    running(check_units([name + ".timer"])[name + ".timer"])
+    data = json.loads((Path("/var/lib") / name / "status.json").read_text())
+    fresh(data["stamp"], 30 if host_job else 8)
+    require(data["ok"] is True)
+    if host_job and float(Path("/proc/uptime").read_text().split()[0]) > 1200:
+        require(
+            data["boot"] == Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        )
+
+
+def main(args):
+    if args == ["external"]:
+        errors = network(True)
+        print("External SMTP/IMAP/HTTPS:", ", ".join(errors) or "OK")
+        return int(bool(errors))
+    job, mode = args
+    require(mode in ("test", "send"))
+    try:
+        errors = {"host": host, "backup": backups}[job]()
+        errors += collect([("daily-review" if job == "host" else "restore-check", lambda: assurance(job))])
+    except ProbeError as exc:
+        errors = [f"systemctl-show-{exc}"]
+    except CHECK_ERRORS:
+        errors = ["collector-error"]
+    if errors:
+        print(job, "withheld:", ", ".join(errors), flush=True)
+        return 1
+    if mode == "send":
+        try:
+            send(Path(os.environ["CREDENTIALS_DIRECTORY"]) / "url")
+        except CHECK_ERRORS:
+            print(job, "heartbeat delivery failed", flush=True)
+            return 1
+    print(job, "heartbeat accepted" if mode == "send" else "checks passed", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    os.environ.update(LC_ALL="C", TZ="UTC")
+    time.tzset()
+    sys.exit(main(sys.argv[1:]))
