@@ -1,0 +1,16 @@
+---
+- name: Check the console inventory before running modules
+  ansible.builtin.import_tasks: local.yml
+
+- name: Confirm this is the marked offline Debian 12 lab before changing it
+  ansible.builtin.command:
+    argv: [/usr/bin/python3, -IB, "{{ playbook_dir }}/../tools/recover.py", guard]
+  check_mode: false
+  changed_when: false
+  tags: always
+
+- name: Require a normal run inside the isolated guest
+  ansible.builtin.assert:
+    that: not ansible_check_mode
+    fail_msg: Use preview.yml to test without root.
+  tags: always

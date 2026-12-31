@@ -1,0 +1,16 @@
+---
+- name: Exercise configuration staging twice without privileges
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tasks:
+    - ansible.builtin.import_tasks: ../tasks/local.yml
+    - name: Verify permissions and hashes in a private temporary directory
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, -IB, "{{ playbook_dir }}/../tools/recover.py", preview]
+      register: preview
+      changed_when: false
+      check_mode: false
+    - ansible.builtin.debug:
+        var: preview.stdout

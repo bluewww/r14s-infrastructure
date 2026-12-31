@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+test "$(id -u)" != 0 || { echo 'Run as a regular user.'; exit 1; }
+export ANSIBLE_HOME="$PWD/.ansible"
+export ANSIBLE_CONFIG="$PWD/ansible.cfg"
+umask 077
+runner=.venv/bin/ansible-playbook
+python3 -IB tools/catalog.py
+python3 -IB tests/test_recovery.py
+for play in playbooks/*.yml; do
+    "$runner" --syntax-check "$play"
+done
+"$runner" playbooks/preview.yml
+expect_refusal() {
+    expected=$1
+    shift
+    if output=$("$runner" "$@" 2>&1); then
+        echo 'Expected refusal. Check the safety rules.'
+        exit 1
+    fi
+    printf '%s\n' "$output" | grep -Fq "$expected" || { printf '%s\n' "$output"; exit 1; }
+}
+expect_refusal 'Remote execution is disabled' -i 'localhost,other.invalid,' playbooks/preview.yml
+expect_refusal 'Remote execution is disabled' -e ansible_host=other.invalid playbooks/preview.yml
+for name in provision restore verify; do
+    expect_refusal 'Requires the disposable guest console' --check "playbooks/$name.yml"
+done
+echo 'Refused both inventory overrides and all three guest plays on this workstation.'

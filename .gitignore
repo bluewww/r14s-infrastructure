@@ -39,3 +39,6 @@ __pycache__/
 **/device.json
 **/restic-password
 **/password
+**/52unattended-upgrades-local
+**/*.sieve
+**/*.svbin

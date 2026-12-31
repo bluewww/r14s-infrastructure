@@ -1,0 +1,7 @@
+---
+all:
+  hosts:
+    localhost:
+      ansible_connection: local
+      ansible_remote_tmp: "{{ inventory_dir }}/.ansible/remote"
+      ansible_python_interpreter: /usr/bin/python3

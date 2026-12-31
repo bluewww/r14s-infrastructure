@@ -1,0 +1,98 @@
+---
+# Direct dependencies of the recovery lab. APT resolves dependencies from its cache.
+# Leave etckeeper out so APT cannot commit restored secrets to /etc/.git.
+recovery_packages:
+  - python3-apt
+  - tzdata
+  - iproute2
+  - python3-systemd
+  - bind9-dnsutils
+  - ca-certificates
+  - dns-root-data
+  - openssl
+  - unattended-upgrades
+  - apt-listchanges
+  - rsync
+  - sudo
+  - openssh-server
+  - openssh-sftp-server
+  - postfix
+  - postfix-pcre
+  - dovecot-core
+  - dovecot-imapd
+  - dovecot-pop3d
+  - dovecot-sieve
+  - opendkim
+  - opendkim-tools
+  - spamassassin
+  - spamc
+  - spamd
+  - bsd-mailx
+  - nginx
+  - certbot
+  - python3-certbot-nginx
+  - rsyslog
+  - fail2ban
+  - firewalld
+  - iptables
+  - nftables
+  - restic
+  - rsnapshot
+  - debsums
+  - needrestart
+  - debian-security-support
+
+# Keep masks away from custom units restored under /etc/systemd/system.
+recovery_masked_units:
+  - unattended-upgrades.service
+  - apt-daily.timer
+  - apt-daily-upgrade.timer
+  - cron.service
+  - certbot.timer
+  - spamassassin-maintenance.timer
+  - postfix.service
+  - postfix@.service
+  - dovecot.socket
+  - dovecot.service
+  - opendkim.service
+  - spamd.service
+  - nginx.service
+  - ssh.socket
+  - ssh.service
+  - rsync.service
+  - fail2ban.service
+  - firewalld.service
+  - nftables.service
+
+# Mailboxes use fixed numeric owners. Monitoring privileges come from each unit's Group=.
+recovery_accounts:
+  bluew:
+    uid: 1000
+    gid: 1000
+    home: /home/bluew
+    shell: /bin/bash
+    groups: [mail, sudo, r14s-mail-login]
+    system: false
+  dmarc:
+    uid: 1002
+    gid: 1002
+    home: /home/dmarc
+    shell: /usr/sbin/nologin
+    groups: [mail]
+    system: false
+  r14s-mon-host:
+    uid: 996
+    gid: 996
+    home: /nonexistent
+    shell: /usr/sbin/nologin
+    groups: []
+    system: true
+    comment: r14s host monitoring
+  r14s-mon-backup:
+    uid: 995
+    gid: 995
+    home: /nonexistent
+    shell: /usr/sbin/nologin
+    groups: []
+    system: true
+    comment: r14s backup monitoring

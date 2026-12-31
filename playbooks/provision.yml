@@ -1,0 +1,18 @@
+---
+- name: Provision an offline Debian 12 guest
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  any_errors_fatal: true
+  vars_files:
+    - ../vars/bootstrap.yml
+  tasks:
+    - ansible.builtin.import_tasks: ../tasks/lab.yml
+    - ansible.builtin.import_tasks: ../tasks/bootstrap.yml
+    - ansible.builtin.import_tasks: ../tasks/masks.yml
+    - name: Install reviewed files with services still masked
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, -IB, "{{ playbook_dir }}/../tools/recover.py", provision]
+      register: provision
+      changed_when: "'updated' in provision.stdout"

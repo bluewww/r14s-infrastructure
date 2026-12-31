@@ -1,0 +1,19 @@
+---
+- name: Require persistent masks and disabled custom timers before continuing
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -IB
+      - -c
+      - |
+        import json, os, subprocess, sys
+        for unit in json.load(sys.stdin):
+            if os.readlink("/etc/systemd/system/" + unit) != "/dev/null":
+                sys.exit("Missing mask for " + unit)
+        enabled = subprocess.check_output(
+            ["systemctl", "list-unit-files", "--state=enabled,enabled-runtime", "--no-legend",
+             "r14s-*", "rsnapshot-*", "bluew-*"], text=True)
+        if enabled.strip():
+            sys.exit("Unexpected enabled jobs")
+    stdin: "{{ recovery_masked_units | to_json }}"
+  changed_when: false

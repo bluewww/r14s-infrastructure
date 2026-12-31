@@ -1,0 +1,20 @@
+---
+- name: Verify the stopped guest without sending mail
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  any_errors_fatal: true
+  vars_files:
+    - ../vars/bootstrap.yml
+  tasks:
+    - ansible.builtin.import_tasks: ../tasks/lab.yml
+    - ansible.builtin.import_tasks: ../tasks/masks.yml
+    - name: Compare recovered bytes, permissions, mail, aliases, keys and service configuration
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, -IB, "{{ playbook_dir }}/../tools/recover.py", verify]
+      changed_when: false
+      no_log: true
+    - name: Report only aggregate results
+      ansible.builtin.debug:
+        msg: Offline checks passed for the configuration, mail data, 15 inbound aliases and four sender aliases. No services started.

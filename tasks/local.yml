@@ -1,0 +1,11 @@
+---
+- name: Allow only the single local console inventory
+  ansible.builtin.assert:
+    that:
+      - inventory_hostname == 'localhost'
+      - groups['all'] == ['localhost']
+      - ansible_connection == 'local'
+      - ansible_host | default('localhost') == 'localhost'
+      - not (ansible_become | default(false) | bool)
+    fail_msg: Use the supplied local inventory. Remote execution is disabled.
+  tags: always

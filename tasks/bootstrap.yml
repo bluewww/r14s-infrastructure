@@ -1,0 +1,137 @@
+---
+- name: Reject conflicting identities, usable logins and automatic /etc history before changes
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/python3
+      - -I
+      - -c
+      - |
+        import grp, json, os, pwd, subprocess, sys
+
+        for path in ("/usr/bin/etckeeper", "/etc/.git"):
+            if os.path.lexists(path):
+                sys.exit(f"Unexpected lab image content at {path}")
+
+        for base in ("/etc/skel", "/home/bluew", "/home/dmarc"):
+            for name in (".ssh", ".forward", ".dovecot.sieve", "sieve", ".procmailrc", ".spamassassin"):
+                if os.path.lexists(os.path.join(base, name)):
+                    sys.exit("Unexpected login or mail hook")
+
+        users = {u.pw_name: u for u in pwd.getpwall()}
+        groups = {g.gr_name: g for g in grp.getgrall()}
+        login = groups.get("r14s-mail-login")
+        if login and (set(login.gr_mem) - {"bluew"} or
+                      any(u.pw_gid == login.gr_gid for u in users.values())):
+            sys.exit("Unexpected r14s-mail-login membership")
+
+        for name, spec in json.load(sys.stdin).items():
+            uid, gid, home = spec["uid"], spec["gid"], spec["home"]
+            user, group = users.get(name), groups.get(name)
+            if any(u.pw_name != name and (u.pw_uid == uid or u.pw_gid == gid)
+                   for u in users.values()):
+                sys.exit(f"UID or primary GID collision for {name}")
+            if any(g.gr_name != name and g.gr_gid == gid for g in groups.values()):
+                sys.exit(f"GID collision for {name}")
+            if group and (group.gr_gid != gid or set(group.gr_mem) - {name}):
+                sys.exit(f"Conflicting private group for {name}")
+            if os.path.lexists(home):
+                if (not user or spec["system"] or os.path.realpath(home) != home
+                        or not os.path.isdir(home) or os.stat(home).st_uid != uid):
+                    sys.exit(f"Unsafe or occupied home for {name}")
+            if user:
+                status = subprocess.check_output(["/usr/bin/passwd", "-S", name], text=True)
+                if (not group or user.pw_uid != uid or user.pw_gid != gid
+                        or user.pw_dir != home or user.pw_shell != spec["shell"]
+                        or status.split()[1] != "L"):
+                    sys.exit(f"Conflicting or unlocked account for {name}")
+    stdin: "{{ recovery_accounts | to_json }}"
+  changed_when: false
+  check_mode: false
+
+- name: Find active package services and timers on the console-only lab
+  ansible.builtin.command:
+    argv: >-
+      {{ ['systemctl', 'list-units', '--state=active,activating', '--no-legend',
+          '--plain', '--full', '--no-pager'] + recovery_masked_units }}
+  register: recovery_active_units
+  changed_when: false
+  check_mode: false
+
+- name: Refuse to stop an existing firewall
+  ansible.builtin.assert:
+    that:
+      - "'firewalld.service' not in recovery_active_units.stdout"
+      - "'nftables.service' not in recovery_active_units.stdout"
+
+- name: Stop active package services and timers before masking
+  ansible.builtin.systemd_service:
+    name: "{{ item.split()[0] }}"
+    state: stopped
+  loop: "{{ recovery_active_units.stdout_lines }}"
+
+- name: Mask package units before installation and across lab reboots
+  ansible.builtin.command:
+    argv: "{{ ['systemctl', 'mask'] + recovery_masked_units }}"
+  environment:
+    LC_ALL: C
+  register: recovery_masks
+  changed_when: "'Created symlink' in recovery_masks.stderr"
+
+- name: Require cached archives and keep this lab offline
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/99-r14s-lab-offline
+    content: |
+      APT::Get::Download "false";
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Install the Debian 12 package set without starting daemons
+  ansible.builtin.apt:
+    name: "{{ recovery_packages }}"
+    state: present
+    auto_install_module_deps: false
+    update_cache: false
+    install_recommends: false
+    force_apt_get: true
+    fail_on_autoremove: true
+    policy_rc_d: 101
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+    NEEDRESTART_MODE: l
+
+- name: Create private groups for the lab accounts
+  ansible.builtin.group:
+    name: "{{ item.key }}"
+    gid: "{{ item.value.gid }}"
+    system: "{{ item.value.system }}"
+  loop: "{{ recovery_accounts | dict2items }}"
+
+- name: Create the PAM mail login group
+  ansible.builtin.group:
+    name: r14s-mail-login
+    system: true
+
+- name: Create locked accounts with only the specified group memberships
+  ansible.builtin.user:
+    name: "{{ item.key }}"
+    uid: "{{ item.value.uid }}"
+    group: "{{ item.key }}"
+    groups: "{{ item.value.groups }}"
+    append: false
+    home: "{{ item.value.home }}"
+    create_home: "{{ not item.value.system }}"
+    shell: "{{ item.value.shell }}"
+    system: "{{ item.value.system }}"
+    comment: "{{ item.value.comment | default(omit) }}"
+    password_lock: true
+    generate_ssh_key: false
+  loop: "{{ recovery_accounts | dict2items }}"
+
+- name: Supply the SSH runtime directory for offline sshd validation
+  ansible.builtin.file:
+    path: /run/sshd
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'

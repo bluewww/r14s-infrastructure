@@ -1,0 +1,25 @@
+---
+- name: Restore selected private data into the stopped guest
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  any_errors_fatal: true
+  vars_files:
+    - ../vars/bootstrap.yml
+  tasks:
+    - ansible.builtin.import_tasks: ../tasks/lab.yml
+    - ansible.builtin.import_tasks: ../tasks/masks.yml
+    - name: Validate both snapshot trees and restore only approved paths
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, -IB, "{{ playbook_dir }}/../tools/recover.py", restore]
+      register: restored
+      no_log: true
+      diff: false
+      changed_when: "'updated' in restored.stdout"
+    - name: Rebuild local and virtual lookup tables when stale
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, -IB, "{{ playbook_dir }}/../tools/recover.py", maps]
+      register: maps
+      changed_when: "'updated' in maps.stdout"
+      no_log: true
