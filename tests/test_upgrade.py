@@ -44,6 +44,18 @@ class Plan(unittest.TestCase):
         )
         return observe.revision("HEAD")
 
+    def test_catalog_matches_git_and_disk(self):
+        entries, _ = catalog.reviewed()
+        self.assertEqual(entries, observe.read_tree(self.base))
+        self.assertEqual(
+            catalog.encoded(catalog.as_dict(entries)),
+            (catalog.ROOT / "catalog.json").read_bytes(),
+        )
+        self.assertEqual(entries[upgrade.HEALTH].mode, "0644")
+        for invalid in ("", "1" * 63, "X" * 64):
+            with self.subTest(digest=invalid), self.assertRaises(ValueError):
+                catalog.Entry("0644", invalid)
+
     def test_render_keeps_proposed_hashes(self):
         self.report.write_text("count = 2\n")
         proposed = catalog.inventory()

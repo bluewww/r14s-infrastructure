@@ -1,7 +1,7 @@
 """Prepare a reporting update for the disposable guest from committed files."""
 
 import hashlib
-import json
+from dataclasses import replace
 
 from tools import transaction
 from tools import catalog, observe
@@ -27,9 +27,11 @@ def plan(base, target):
             flush=True,
         )
         report += b"\nLAB_REHEARSAL = True\n"
-        new[HEALTH] = dict(new[HEALTH], sha256=hashlib.sha256(report).hexdigest())
+        new[HEALTH] = replace(new[HEALTH], sha256=hashlib.sha256(report).hexdigest())
     rendered = catalog.render(new, original)
-    if changed and json.loads(rendered[catalog.ROOT / "catalog.json"]) != new:
+    if changed and rendered[catalog.ROOT / "catalog.json"] != catalog.encoded(
+        catalog.as_dict(new)
+    ):
         raise ValueError("The checker changed outside its generated digest")
     files = {HEALTH: report}
     for name in (catalog.BASE, catalog.WORKER):

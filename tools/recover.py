@@ -144,7 +144,7 @@ class Plan:
 
     def public(self):
         for name, meta in reviewed()[0].items():
-            self.add(name, FILES / name[1:], int(meta["mode"], 8), pin=meta["sha256"])
+            self.add(name, FILES / name[1:], int(meta.mode, 8), pin=meta.sha256)
 
     def tree(self, source, name, mailbox=False):
         base = path_at(source, name)

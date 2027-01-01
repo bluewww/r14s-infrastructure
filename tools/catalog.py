@@ -5,8 +5,11 @@ import json
 import re
 import stat
 import sys
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 from pathlib import Path
+from typing import Literal, get_args
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ROOT / "files"
@@ -16,7 +19,8 @@ PRIVATE = {
     "/etc/postfix/virtual": "76dc466b1ef55ed4e89263a253368689bf985dc3e3bf5c33c169bba67b4791fc",
     "/etc/postfix/login_maps.pcre": "5bb21e8d6d87e0c497f64281dc74fa4da1b1658a6ba23466f620eb21b42fab67",
 }
-EXECUTABLE = {
+Mode = Literal["0644", "0700", "0755"]
+EXECUTABLE: dict[str, Mode] = {
     "/usr/local/sbin/r14s-backup": "0700",
     "/usr/local/bin/bluew-disk-alert.sh": "0755",
     "/etc/letsencrypt/renewal-hooks/deploy/r14s-mta-sts": "0755",
@@ -40,12 +44,35 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def digest(path):
+@dataclass(frozen=True, slots=True)
+class Entry:
+    mode: Mode
+    sha256: str
+
+    def __post_init__(self):
+        require(self.mode in get_args(Mode), "Invalid catalog mode")
+        require(
+            isinstance(self.sha256, str) and re.fullmatch(r"[0-9a-f]{64}", self.sha256),
+            "Invalid catalog digest",
+        )
+
+
+Catalog = dict[str, Entry]
+
+
+def as_dict(entries: Mapping[str, Entry]) -> dict[str, dict[str, str]]:
+    return {
+        name: {"mode": entry.mode, "sha256": entry.sha256}
+        for name, entry in entries.items()
+    }
+
+
+def digest(path: Path) -> str:
     with path.open("rb") as src:
         return hashlib.file_digest(src, "sha256").hexdigest()
 
 
-def managed_mode(name: str) -> str:
+def managed_mode(name: str) -> Mode:
     parts = name.split("/")[1:]
     require(
         re.fullmatch(r"(?:/[a-zA-Z0-9_.@-]+)+", name)
@@ -58,7 +85,7 @@ def managed_mode(name: str) -> str:
     return EXECUTABLE.get(name, "0644")
 
 
-def inventory():
+def inventory() -> Catalog:
     require(FILES.resolve() == FILES, "Unexpected link at files/")
     entries = {}
     for file in sorted(FILES.rglob("*")):
@@ -67,39 +94,40 @@ def inventory():
             continue
         require(stat.S_ISREG(mode), "Unexpected link or special file")
         key = "/" + file.relative_to(FILES).as_posix()
-        entries[key] = {"mode": managed_mode(key), "sha256": digest(file)}
+        entries[key] = Entry(managed_mode(key), digest(file))
     return entries
 
 
-def encoded(data):
+def encoded(data: object) -> bytes:
     return (json.dumps(data, indent=2, sort_keys=True) + "\n").encode()
 
 
-def generated():
+def generated() -> dict[Path, bytes]:
     return render(inventory(), (FILES / WORKER[1:]).read_bytes())
 
 
-def render(entries, original):
-    entries = {name: meta.copy() for name, meta in entries.items()}
+def render(entries: Mapping[str, Entry], original: bytes) -> dict[Path, bytes]:
     base, worker = (FILES / name[1:] for name in (BASE, WORKER))
     # Hash the checker with just its embedded manifest digest zeroed.
     pattern = rb'(?m)^MANIFEST_SHA = "[0-9a-f]{64}"$'
     blank, count = re.subn(pattern, b'MANIFEST_SHA = "' + b"0" * 64 + b'"', original)
     require(count == 1 and BASE in entries, "Missing manifest or digest")
     files = {k: v for k, v in entries.items() if k != BASE}
-    files[WORKER] = dict(files[WORKER], sha256=hashlib.sha256(blank).hexdigest())
-    baseline = encoded({"files": files, "maps": PRIVATE})
+    files[WORKER] = replace(files[WORKER], sha256=hashlib.sha256(blank).hexdigest())
+    baseline = encoded({"files": as_dict(files), "maps": PRIVATE})
     pin = hashlib.sha256(baseline).hexdigest()
     code = re.sub(pattern, f'MANIFEST_SHA = "{pin}"'.encode(), original)
-    entries[WORKER]["sha256"] = hashlib.sha256(code).hexdigest()
-    entries[BASE]["sha256"] = pin
-    return {worker: code, base: baseline, ROOT / "catalog.json": encoded(entries)}
+    files[WORKER] = replace(entries[WORKER], sha256=hashlib.sha256(code).hexdigest())
+    files[BASE] = replace(entries[BASE], sha256=pin)
+    return {worker: code, base: baseline, ROOT / "catalog.json": encoded(as_dict(files))}
 
 
-def reviewed():
-    for path, data in generated().items():
+def reviewed() -> tuple[Catalog, dict[str, str]]:
+    entries = inventory()
+    outputs = render(entries, (FILES / WORKER[1:]).read_bytes())
+    for path, data in outputs.items():
         require(path.read_bytes() == data, f"Drift at {path.name}")
-    return json.loads((ROOT / "catalog.json").read_bytes()), PRIVATE.copy()
+    return entries, PRIVATE.copy()
 
 
 if __name__ == "__main__":

@@ -37,17 +37,17 @@ def revision(ref):
     )
 
 
-def read_tree(rev):
+def read_tree(rev: str) -> catalog.Catalog:
     entries = {}
     for row in git("ls-tree", "-rz", rev, "--", "files").split(b"\0")[:-1]:
         meta, name = row.decode().split("\t", 1)
         path = name.removeprefix("files")
         if not meta.startswith(("100644 blob ", "100755 blob ")):
             raise ValueError("Unsafe managed path")
-        entries[path] = {
-            "mode": catalog.managed_mode(path),
-            "sha256": hashlib.sha256(git("show", rev + ":" + name)).hexdigest(),
-        }
+        entries[path] = catalog.Entry(
+            catalog.managed_mode(path),
+            hashlib.sha256(git("show", rev + ":" + name)).hexdigest(),
+        )
     code = git("show", rev + ":files" + catalog.WORKER)
     for path, data in catalog.render(entries, code).items():
         name = path.relative_to(catalog.ROOT).as_posix()
@@ -135,7 +135,7 @@ def committed(changes, revision):
 def probe_source(revision, hostname):
     entries = read_tree(revision)
     entries.update(
-        {name: {"mode": "0644", "sha256": pin} for name, pin in catalog.PRIVATE.items()}
+        {name: catalog.Entry("0644", pin) for name, pin in catalog.PRIVATE.items()}
     )
     expected = services(git("show", revision + ":files" + ZONE))
     update = ""
@@ -147,14 +147,14 @@ def probe_source(revision, hostname):
         }
         update = (
             inspect.getsource(committed)
-            + f"entries.update(committed({changes!r},{RELEASE!r}))\n"
+            + f"entries.update(committed({catalog.as_dict(changes)!r},{RELEASE!r}))\n"
         )
     code = (
         "import hashlib,socket,sys\nfrom pathlib import Path\nfrom xml.etree import ElementTree\n"
         f"if socket.gethostname() != {hostname!r}: sys.exit(1)\n"
         + inspect.getsource(services)
         + inspect.getsource(probe)
-        + f"entries = {entries!r}\n"
+        + f"entries = {catalog.as_dict(entries)!r}\n"
         + update
         + f"print('\\nR14S', probe(entries,{ZONE!r},{expected!r}))"
     )
@@ -245,7 +245,7 @@ def main(args):
                 continue
             kind = "add" if not old else "remove" if not new else "change"
             labels = [
-                m["mode"] + " " + m["sha256"][:12] if m else "absent"
+                m.mode + " " + m.sha256[:12] if m else "absent"
                 for m in (old, new)
             ]
             print(kind, path, " -> ".join(labels))
