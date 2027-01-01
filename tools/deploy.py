@@ -2,6 +2,7 @@
 
 import ast
 import base64
+import hashlib
 import json
 import os
 import secrets
@@ -9,7 +10,23 @@ import shlex
 import sys
 import zlib
 
-from tools import observe, transport
+from tools import observe, release, transport
+
+
+def helpers(current: str, report: release.ReportingRelease) -> dict[str, str]:
+    controller = observe.git("show", current + ":tools/transaction.py")
+    if hashlib.sha256(controller).hexdigest() != report.controller_sha256:
+        raise RuntimeError("Unreviewed controller transaction.py")
+    sources = {}
+    for name, digest in report.helpers.items():
+        revision = report.rollback if name == "transaction.py" else current
+        raw = observe.git("show", revision + ":tools/" + name)
+        if hashlib.sha256(raw).hexdigest() != digest:
+            raise RuntimeError(f"Unreviewed reporting helper {name}")
+        code = raw.decode()
+        ast.parse(code, filename=name, feature_version=(3, 11))
+        sources[name] = code
+    return sources
 
 
 def build(token, client_test=False, *, verify_only=False):
@@ -25,10 +42,7 @@ def build(token, client_test=False, *, verify_only=False):
     ):
         raise RuntimeError("Unexpected production file list")
 
-    def source(name, revision=current):
-        code = observe.git("show", revision + ":tools/" + name + ".py").decode()
-        ast.parse(code, feature_version=(3, 11))
-        return code
+    sources = helpers(current, report)
 
     def image(rev):
         return {
@@ -36,11 +50,11 @@ def build(token, client_test=False, *, verify_only=False):
         }
 
     data = dict(
-        engine=source("transaction", report.rollback),
-        mail=source("aliascheck" if client_test else "localmail"),
+        engine=sources["transaction.py"],
+        mail=sources["aliascheck.py" if client_test else "localmail.py"],
         client_test=client_test,
         verify_only=verify_only,
-        server=source("live"),
+        server=sources["live.py"],
         before=image(report.audited),
         after=image(report.approved),
         revision=report.approved,

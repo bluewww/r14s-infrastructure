@@ -84,23 +84,25 @@ def restore(disk):
         return info
 
 
-def guest_files(info, candidate, revision):
+def upgrade_files(base, target):
+    from lab import upgrade
+    from tools import deploy, observe
+
+    files = deploy.helpers(target, observe.reporting(target))
+    candidate = upgrade.plan(base, target)
+    paths, files["probe.py"] = observe.probe_source(base)
+    files["rehearse.py"] = (HERE / "rehearse.py").read_text()
+    files["candidate.py"] = f"FILES = {candidate!r}\nPATHS = {paths!r}"
+    return files
+
+
+def guest_files(info, update):
     files = {
         name: (HERE / name).read_text()
         for name in ("compare.py", "client.py", "checks.py", "dns.py")
     }
     files["compare.py"] = "EXPECTED_MAIL=" + repr(info) + "\n" + files["compare.py"]
-    if candidate:
-        from tools import observe
-
-        paths, files["probe.py"] = observe.probe_source(revision)
-        files["transaction.py"] = observe.git(
-            "show", observe.reporting().rollback + ":tools/transaction.py"
-        ).decode()
-        for name in ("localmail.py", "live.py", "aliascheck.py"):
-            files[name] = (HERE.parent / "tools" / name).read_text()
-        files["rehearse.py"] = (HERE / "rehearse.py").read_text()
-        files["candidate.py"] = f"FILES = {candidate!r}\nPATHS = {paths!r}"
+    files.update(update)
     commands = []
     for name, source in files.items():
         compile(source, name, "exec")
@@ -110,8 +112,8 @@ def guest_files(info, candidate, revision):
     return "\n".join(commands)
 
 
-def test(disk, info, candidate, revision):
-    install = guest_files(info, candidate, revision)
+def test(disk, info, update):
+    install = guest_files(info, update)
     script = (HERE / "test-guest").read_text().replace("INSERT_FILES", install)
     vm.image("check", disk)
     disk.chmod(0o400)
@@ -126,12 +128,12 @@ def test(disk, info, candidate, revision):
             "failure",
             "disconnect",
         )
-        if candidate
+        if update
         else ("delivery",)
     )
     try:
         for case in cases:
-            command = "rehearse.py " + case if candidate else "checks.py"
+            command = "rehearse.py " + case if update else "checks.py"
             trial = script.replace("INSERT_CHECK", command)
             target = disk
             if case.endswith("-boot"):
@@ -167,22 +169,21 @@ def main():
         "Commit your changes before testing the checkout",
     )
     revision = "HEAD"
-    candidate = None
+    update = {}
     if args.upgrade_from is not None:
-        from lab import upgrade
         from tools import observe
 
         revision = observe.revision(args.upgrade_from)
         target = observe.revision("HEAD")
         print(f"Testing {revision[:12]} to {target[:12]}", flush=True)
         try:
-            candidate = upgrade.plan(revision, target)
+            update = upgrade_files(revision, target)
         except ValueError as exc:
             raise RuntimeError(str(exc)) from exc
     with vm.guest() as disk:
         provision(disk, revision)
         if not args.provision_only:
-            test(disk, restore(disk), candidate, revision)
+            test(disk, restore(disk), update)
     print("Drill passed. Temporary disks removed.")
 
 

@@ -74,25 +74,38 @@ class Packaging(unittest.TestCase):
             "package",
         )
 
-    def test_controller_transaction_source(self):
-        self.assertEqual(
-            catalog.digest(self.tools / "transaction.py"),
-            self.report.controller_sha256,
-            "Review controller changes against the pinned rollback helper",
-        )
+    def test_unreviewed_sources(self):
+        for name in self.report.helpers:
+            with self.subTest(helper=name):
+                path = catalog.ROOT / "tools" / name
+                source = path.read_bytes()
+                path.write_bytes(source + b"\n")
+                self.commit()
+                with self.assertRaisesRegex(RuntimeError, name):
+                    deploy.build(TOKEN)
+                path.write_bytes(source)
 
-    def test_guest_rollback_helper(self):
+    def test_rollback_digest(self):
+        data = json.loads(self.definition.read_bytes())
+        data["helpers"]["transaction.py"] = self.report.controller_sha256
+        self.definition.write_bytes(catalog.encoded(data))
+        self.commit()
+        with self.assertRaisesRegex(RuntimeError, "transaction.py"):
+            deploy.build(TOKEN)
         drill = runpy.run_path(str(self.tools.parent / "lab/drill"))
-        candidate = upgrade.plan(self.report.audited, self.report.approved)
-        install = drill["guest_files"]({}, candidate, self.report.audited)
+        with self.assertRaisesRegex(RuntimeError, "transaction.py"):
+            drill["upgrade_files"](self.report.audited, observe.revision("HEAD"))
+
+    def test_guest_helpers(self):
+        drill = runpy.run_path(str(self.tools.parent / "lab/drill"))
+        update = drill["upgrade_files"](self.report.audited, observe.revision("HEAD"))
+        install = drill["guest_files"]({}, update)
         with tempfile.TemporaryDirectory() as guest:
             subprocess.run(
                 ["bash", "-eu"], input=install, text=True, cwd=guest, check=True
             )
-            self.assertEqual(
-                (Path(guest) / "transaction.py").read_bytes(),
-                observe.git("show", self.report.rollback + ":tools/transaction.py"),
-            )
+            for name, pin in self.report.helpers.items():
+                self.assertEqual(catalog.digest(Path(guest) / name), pin)
 
     def test_release_matches_rehearsal(self):
         candidate = upgrade.plan(self.report.audited, observe.revision("HEAD"))
