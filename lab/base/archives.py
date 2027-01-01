@@ -55,15 +55,18 @@ for site, release in (("debian", "bookworm"), ("debian-security", "bookworm-secu
         r"^ ([0-9a-f]{64}) +[0-9]+ main/binary-amd64/Packages.xz$",
         sig.read_text(),
         re.MULTILINE,
-    )[1]
-    if hashlib.sha256(index.read_bytes()).hexdigest() != expected:
-        raise ValueError(site)
+    )
+    if expected is None:
+        raise ValueError(f"Missing Packages.xz digest in {sig}")
+    if hashlib.sha256(index.read_bytes()).hexdigest() != expected[1]:
+        raise ValueError(f"Index digest mismatch for {site}")
     for chunk in lzma.decompress(index.read_bytes()).split(b"\n\n"):
         f = re.search(rb"^Filename: (.*)$", chunk, re.MULTILINE)
         if f and (rel := site + "/" + f[1].decode()) in requested:
-            pins[rel] = re.search(rb"^SHA256: ([a-f0-9]{64})$", chunk, re.MULTILINE)[
-                1
-            ].decode()
+            digest = re.search(rb"^SHA256: ([a-f0-9]{64})$", chunk, re.MULTILINE)
+            if digest is None:
+                raise ValueError(f"Missing SHA256 for {rel}")
+            pins[rel] = digest[1].decode()
 if requested.keys() != pins.keys():
     raise ValueError("Unsigned selections", requested.keys() - pins.keys())
 print(

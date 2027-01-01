@@ -1,20 +1,6 @@
 {
   "version": 0,
   "files": {
-    "lab/base/archives.py": [
-      {
-        "rule": "not-subscriptable",
-        "startColumn": 15,
-        "endColumn": 8,
-        "lineCount": 5
-      },
-      {
-        "rule": "not-subscriptable",
-        "startColumn": 24,
-        "endColumn": 13,
-        "lineCount": 3
-      }
-    ],
     "lab/client.py": [
       {
         "rule": "invalid-assignment",
