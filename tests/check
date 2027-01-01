@@ -6,11 +6,23 @@ export ANSIBLE_HOME="$PWD/.ansible"
 export ANSIBLE_CONFIG="$PWD/ansible.cfg"
 umask 077
 runner=.venv/bin/ansible-playbook
+lint=false
+verbose=false
+for option in "$@"; do
+    case "$option" in
+        --lint) lint=true ;;
+        --verbose) verbose=true ;;
+        *) echo "Unknown option: $option" >&2; exit 2 ;;
+    esac
+done
 check() {
     label=$1
     shift
     if output=$("$@" 2>&1); then
         printf 'PASS  %s\n' "$label"
+        if "$verbose" && [[ -n $output ]]; then
+            printf '%s\n' "$output"
+        fi
     else
         printf 'FAIL  %s\n%s\n' "$label" "$output" >&2
         exit 1
@@ -25,7 +37,7 @@ check 'Ruff' .venv/bin/ruff check "${python_sources[@]}"
 check 'Python import boundaries' python3 -IB tests/check_imports.py
 check 'ty' .venv/bin/ty check "${python_sources[@]}"
 check 'ShellCheck' shell_checks
-if [ "${1:-}" = --lint ]; then
+if "$lint"; then
     exit 0
 fi
 check 'Managed files' python3 -IB tools/catalog.py

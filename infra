@@ -19,8 +19,14 @@ def main(args):
     commands = parser.add_subparsers(required=True, dest="action")
     commands.add_parser("status", help="list managed changes between commits")
     commands.add_parser("diff", help="show managed changes between commits")
-    commands.add_parser("lint", help="check imports, Ruff, ty and ShellCheck offline")
-    commands.add_parser("check", help="run offline repository checks with synthetic data")
+    for name, description in (
+        ("lint", "check imports, Ruff, ty and ShellCheck offline"),
+        ("check", "run offline repository checks with synthetic data"),
+    ):
+        command = commands.add_parser(name, help=description, allow_abbrev=False)
+        command.add_argument(
+            "--verbose", action="store_true", help="show output from successful checks"
+        )
     commands.add_parser(
         "release-check", help="check the committed reporting package offline"
     )
@@ -65,10 +71,12 @@ def main(args):
                 else "Stopped. Check the deployment output."
             )
         return 0
-    if opts.action == "lint":
-        cmd = ["./tests/check", "--lint"]
-    elif opts.action == "check":
+    if opts.action in ("lint", "check"):
         cmd = ["./tests/check"]
+        if opts.action == "lint":
+            cmd.append("--lint")
+        if opts.verbose:
+            cmd.append("--verbose")
     elif opts.action == "prepare":
         cmd = [sys.executable, "-IB", "tools/catalog.py", "--refresh"]
     else:
