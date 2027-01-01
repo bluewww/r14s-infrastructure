@@ -32,12 +32,20 @@ network namespace. The job needs no deployment credentials or backup access.
 
 Run `python3 -IB tests/test_packaging.py` in a checkout with full Git history.
 The suite builds a temporary commit with the reviewed report and the working
-copies of the mail and verification helpers. It decodes each command without running it.
+copies of the mail and verification helpers. It decodes each command
+without running it.
 It compares the report files to the lab plan and the rollback helper to
 `f392092`. Both the lab and the deployment package use that revision of
 `tools/transaction.py`. The installer checks the saved helper byte for byte.
-The controller copy has a local type annotation. Review compatibility with
-saved transactions before changing either pin.
+
+Run `python3 -IB tests/test_transaction.py` to exercise the controller copy
+with temporary files and a simulated timer. The controller distinguishes
+a missing receipt, a pending update with a timer, and a confirmed release.
+Only the controller copy validates the entire pending record against
+the original snapshot before confirmation.
+
+Before changing either pin, compare the pending and confirmed JSON bytes
+and test rollback, timeout, and reboot with both versions.
 
 ## Check a restore
 
