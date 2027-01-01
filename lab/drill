@@ -94,7 +94,10 @@ def test(disk, info, candidate, revision):
         from tools import observe
 
         paths, files["probe.py"] = observe.probe_source(revision, "r14s-lab")
-        for name in ("transaction.py", "localmail.py", "live.py", "aliascheck.py"):
+        files["transaction.py"] = observe.git(
+            "show", observe.ROLLBACK + ":tools/transaction.py"
+        ).decode()
+        for name in ("localmail.py", "live.py", "aliascheck.py"):
             files[name] = (HERE.parent / "tools" / name).read_text()
         files["rehearse.py"] = (HERE / "rehearse.py").read_text()
         files["candidate.py"] = f"FILES = {candidate!r}\nPATHS = {paths!r}"

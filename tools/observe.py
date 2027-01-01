@@ -15,6 +15,7 @@ from tools import catalog
 
 AUDITED = "aecdb0aab2a1454b0fd27fd5c1cd84e93aaf6f96"
 RELEASE = "fd3faebfa84760eed7ea6b19cbff28b5186cb155"
+ROLLBACK = "f392092bff1a5b30cb630205163309bd89748d72"
 ZONE = "/etc/firewalld/zones/public.xml"
 
 

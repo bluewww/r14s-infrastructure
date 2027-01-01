@@ -34,10 +34,12 @@ network namespace. The job needs no deployment credentials or backup access.
 
 Run `python3 -IB tests/test_packaging.py` in a checkout with full Git history.
 The suite builds a temporary commit with the reviewed report and the working
-copies of the deployment helpers. It decodes each command without running it.
+copies of the mail and verification helpers. It decodes each command without running it.
 It compares the report files to the lab plan and the rollback helper to
-`f392092`. The installer checks the saved helper byte for byte.
-Review compatibility with saved transactions before changing that pin.
+`f392092`. Both the lab and the deployment package use that revision of
+`tools/transaction.py`. The installer checks the saved helper byte for byte.
+The controller copy has a local type annotation. Review compatibility with
+saved transactions before changing either pin.
 
 ## Check a restore
 

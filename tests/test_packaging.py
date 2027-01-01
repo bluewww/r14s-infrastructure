@@ -69,6 +69,13 @@ class Packaging(unittest.TestCase):
             "package",
         )
 
+    def test_controller_transaction_source(self):
+        self.assertEqual(
+            observe.git("rev-parse", "HEAD:tools/transaction.py").decode().strip(),
+            "9772131241cdc28159f9878ed49ff80740823f7c",
+            "Review controller changes against the pinned rollback helper",
+        )
+
     def test_release_matches_rehearsal(self):
         candidate = upgrade.plan(observe.AUDITED, observe.revision("HEAD"))
         originals = {

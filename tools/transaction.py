@@ -327,7 +327,7 @@ def deploy(
             return False
         need(actual == before, "Unexpected file drift")
         install_boot(source if source is not None else Path(__file__).read_bytes())
-        record = {
+        record: dict[str, str | dict[str, str]] = {
             label: {name: data.hex() for name, data in files.items()}
             for label, files in (("before", before), ("after", after))
         }

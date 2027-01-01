@@ -24,8 +24,8 @@ def build(token, client_test=False, *, verify_only=False):
     ):
         raise RuntimeError("Unexpected production file list")
 
-    def source(name):
-        code = observe.git("show", current + ":tools/" + name + ".py").decode()
+    def source(name, revision=current):
+        code = observe.git("show", revision + ":tools/" + name + ".py").decode()
         ast.parse(code, feature_version=(3, 11))
         return code
 
@@ -36,7 +36,7 @@ def build(token, client_test=False, *, verify_only=False):
         }
 
     data = dict(
-        engine=source("transaction"),
+        engine=source("transaction", observe.ROLLBACK),
         mail=source("aliascheck" if client_test else "localmail"),
         client_test=client_test,
         verify_only=verify_only,
