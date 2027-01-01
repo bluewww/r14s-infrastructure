@@ -21,12 +21,15 @@ class Verbose(unittest.TestCase):
         for name in ("python3", "shellcheck", "git", "ty"):
             (self.bin / name).symlink_to("/usr/bin/true")
         self.stub("ruff", "echo 'lint detail' >&2")
+        self.playbook("echo 'preview detail'")
+
+    def playbook(self, command):
         self.stub(
             "ansible-playbook",
-            """case "$1" in
+            f"""case "$1" in
             -i|-e) echo 'private Remote execution is disabled'; exit 1 ;;
             --check) echo 'private Requires the offline guest console'; exit 1 ;;
-            *) echo 'preview detail' ;;
+            *) {command} ;;
         esac""",
         )
 
@@ -35,11 +38,11 @@ class Verbose(unittest.TestCase):
         path.write_text("#!/bin/sh\n" + body + "\n")
         path.chmod(0o700)
 
-    def cli(self, *args):
+    def cli(self, *args, **env):
         return subprocess.run(
             ["./infra", *args],
             cwd=self.root,
-            env={"PATH": f"{self.bin}:/usr/bin:/bin"},
+            env={"PATH": f"{self.bin}:/usr/bin:/bin", **env},
             text=True,
             capture_output=True,
         )
@@ -56,6 +59,23 @@ class Verbose(unittest.TestCase):
                 self.assertIn("lint detail", verbose.stdout)
                 self.assertEqual("preview detail" in verbose.stdout, command == "check")
                 self.assertNotIn("private", verbose.stdout + verbose.stderr)
+
+    def test_playbook_warnings(self):
+        (self.root / "controller").symlink_to(ROOT / ".venv")
+        (self.root / "probe.py").write_text("""import warnings
+from cryptography.utils import CryptographyDeprecationWarning
+from ansible.cli import playbook
+
+warnings.warn_explicit("other warning", CryptographyDeprecationWarning,
+                       "fixture.py", 18, module="ansible._internal._ssh._ssh_agent")
+""")
+        self.playbook("controller/bin/python -B probe.py")
+        verbose = self.cli("check", "--verbose")
+        self.assertEqual(verbose.returncode, 0, verbose.stderr)
+        self.assertIn("CryptographyDeprecationWarning: other warning", verbose.stdout)
+        strict = self.cli("check", PYTHONWARNINGS="error:DSA is deprecated")
+        self.assertEqual(strict.returncode, 1)
+        self.assertIn("CryptographyDeprecationWarning: DSA is deprecated", strict.stderr)
 
     def test_failure(self):
         self.stub("ruff", "echo 'broken fixture'; exit 1")
