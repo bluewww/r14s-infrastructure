@@ -27,12 +27,18 @@ def main(args):
     ):
         command = commands.add_parser(name, help=description, allow_abbrev=False)
         command.add_argument("--production", action="store_true", required=True)
+        if name == "deploy":
+            command.add_argument(
+                "--client-test",
+                action="store_true",
+                help="wait for a message from your mail client instead of the local test",
+            )
     opts = parser.parse_args(args)
     if opts.action in ("deploy", "rollback"):
         from tools import deploy
 
         try:
-            deploy.main(opts.action == "rollback")
+            deploy.main(opts.action == "rollback", getattr(opts, "client_test", False))
         except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
             sys.exit(
                 str(exc)

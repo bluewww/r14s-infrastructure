@@ -6,7 +6,9 @@ import pwd
 import re
 import signal
 import socket
+import stat
 import struct
+import time
 import subprocess
 from pathlib import Path
 from types import ModuleType
@@ -119,6 +121,90 @@ def recovery_ready(tx, data, before, after):
     )
 
 
+def verify_rollback(tx, data, before, after, *, pending):
+    unit = Path("/etc/systemd/system/r14s-deploy-recover.service")
+    link = unit.parent / "multi-user.target.wants" / unit.name
+    with tx.locked():
+        paths = (
+            (tx.RECEIPT, 0o600),
+            (tx.ROOT / "transaction.py", 0o600),
+            (unit, 0o644),
+        )
+        for path, mode in paths:
+            info = path.lstat()
+            require(
+                path.resolve() == path
+                and info.st_mode == stat.S_IFREG | mode
+                and info.st_uid == info.st_gid == 0
+                and info.st_nlink == 1,
+                "Unsafe recovery file " + str(path),
+            )
+        recovery_ready(tx, data, before, after)
+        require(tx.current() == after, "Installed files changed")
+        require(
+            link.is_symlink() and link.resolve() == unit, "Recovery boot link missing"
+        )
+        props = dict(
+            line.split("=", 1)
+            for line in run(
+                "systemctl",
+                "show",
+                "--all",
+                unit.name,
+                "-p",
+                "LoadState,FragmentPath,DropInPaths,UnitFileState,NeedDaemonReload,ExecStart",
+            ).splitlines()
+            if "=" in line
+        )
+        require(
+            props.get("LoadState") == "loaded"
+            and props.get("FragmentPath") == str(unit)
+            and props.get("UnitFileState") == "enabled"
+            and props.get("NeedDaemonReload") == "no"
+            and props.get("DropInPaths") == ""
+            and "argv[]=/usr/bin/python3 -IB /var/lib/r14s-deploy/transaction.py boot ;"
+            in props.get("ExecStart", ""),
+            "Recovery service is not ready",
+        )
+        record = tx.receipt()
+        if pending:
+            timer = record.get("timer", "")
+            require(
+                re.fullmatch(r"r14s-undo-[a-f0-9]{24}", timer)
+                and record.get("boot") == tx.BOOT_ID.read_text().strip()
+                and run("systemctl", "is-active", timer + ".timer") == "active",
+                "Rollback timer is not armed",
+            )
+        else:
+            require("timer" not in record, "Update still pending")
+            for _ in range(20):
+                if not run(
+                    "systemctl",
+                    "list-units",
+                    "--no-legend",
+                    "--plain",
+                    "--no-pager",
+                    "--state=active,activating",
+                    "r14s-undo-*.timer",
+                ):
+                    break
+                time.sleep(0.25)
+            else:
+                raise RuntimeError("Rollback timer still active")
+    print(
+        "Verified saved files, recovery helper, boot service and timer state.",
+        flush=True,
+    )
+
+
+def verify_mail(data):
+    mail = module("mailcheck", data["mail"])
+    if data["client_test"]:
+        mail.verify_client()
+    else:
+        mail.verify_local()
+
+
 def main(data, token):
     os.environ.update(PATH="/usr/sbin:/usr/bin:/sbin:/bin", LC_ALL="C")
     os.umask(0o077)
@@ -145,12 +231,12 @@ def main(data, token):
     quiet()
 
     def verify():
-        recovery_ready(tx, data, before, after)
+        verify_rollback(tx, data, before, after, pending=True)
         check(tx, after, True)
-        module("aliascheck", data["client"]).verify_client()
+        verify_mail(data)
         confirm(token)
         check(tx, after, True)
-        recovery_ready(tx, data, before, after)
+        verify_rollback(tx, data, before, after, pending=True)
 
     signal.alarm(1050)
     try:
@@ -166,9 +252,7 @@ def main(data, token):
             require(updated, "Another deployment intervened")
             print("Already installed. No new message required.", flush=True)
             confirm(token)
-            with tx.locked():
-                require(not tx.armed() and tx.current() == after, "Report state changed")
-                recovery_ready(tx, data, before, after)
+        verify_rollback(tx, data, before, after, pending=False)
     except BaseException:
         if tx.current() == before and not tx.armed():
             print("Original report files are in place.", flush=True)

@@ -12,7 +12,7 @@ import zlib
 from tools import observe, transaction, transport
 
 
-def build(token):
+def build(token, client_test=False):
     current = observe.revision("HEAD")
     if observe.git("status", "--porcelain") or observe.read_tree(
         current
@@ -37,7 +37,8 @@ def build(token):
 
     data = dict(
         engine=source("transaction"),
-        client=source("aliascheck"),
+        mail=source("aliascheck" if client_test else "localmail"),
+        client_test=client_test,
         server=source("live"),
         before=image(observe.AUDITED),
         after=image(observe.RELEASE),
@@ -60,7 +61,7 @@ except Exception as exc:
     return command
 
 
-def main(undo):
+def main(undo, client_test=False):
     if not sys.stdin.isatty() or os.getuid() == 0:
         raise RuntimeError("Use your normal workstation terminal as bluew")
     token = secrets.token_hex(16)
@@ -69,7 +70,10 @@ def main(undo):
             "sudo -- /usr/bin/python3 -IBu /var/lib/r14s-deploy/transaction.py rollback"
         )
     else:
-        command = build(token)
-        print("Keep your mail client ready. Wait for the test subject.", flush=True)
+        command = build(token, client_test)
+        if client_test:
+            print("Keep your mail client ready. Wait for the test subject.", flush=True)
+        else:
+            print("Automatic local mail test and cleanup on update.", flush=True)
         transport.preflight()
     transport.launch(command, token, undo)

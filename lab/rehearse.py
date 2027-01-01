@@ -10,6 +10,8 @@ from pathlib import Path
 HERE = Path("/run/drill")
 sys.path.insert(0, str(HERE))
 import transaction as tx
+import live
+import localmail
 from candidate import FILES, PATHS
 
 
@@ -125,15 +127,41 @@ def disconnect(before):
     say("Dropped the SSH connection. Independent systemd timer restored the originals.")
 
 
+def check_delivery_cleanup(data):
+    def inbox():
+        return set(localmail.doveadm("search", "mailbox", "INBOX", "all").splitlines())
+
+    original = inbox()
+    tx.need(original, "Empty mailbox before local delivery")
+    live.verify_mail(data)
+    tx.need(inbox() == original, "Local test changed existing Inbox UIDs")
+    say("Automatic test passed. All previous Inbox UIDs preserved.")
+
+
 def run(case):
     tx.guard()
     before = {p: Path("/opt/rebuild/files" + p).read_bytes() for p in tx.FILES}
     tx.need(before != FILES, "A real file change is required")
+    data = dict(
+        engine=(HERE / "transaction.py").read_text(),
+        revision="lab",
+        mail=(HERE / "localmail.py").read_text(),
+        client_test=False,
+    )
+
+    def recovery(pending):
+        live.verify_rollback(tx, data, before, FILES, pending=pending)
+        say(
+            "Rollback files and boot unit verified. Timer "
+            + ("armed." if pending else "disarmed.")
+        )
+
     if case.startswith("arm-"):
         installed(before)
 
         def poweroff():
             candidate()
+            recovery(True)
             tx.write(tx.ROOT / "previous-boot", tx.BOOT_ID.read_bytes(), 0o600)
             if case == "arm-pending-boot":
                 say("Update is pending. Powering down without confirmation.")
@@ -152,6 +180,7 @@ def run(case):
         tx.need(not tx.armed(), "Recovery still pending after boot")
         if case == "committed-boot":
             installed(FILES)
+            recovery(False)
             tx.need(tx.rollback(), "Manual rollback after reboot failed")
             say("Confirmed change survived reboot. Manual rollback succeeded.")
         else:
@@ -171,15 +200,20 @@ def run(case):
         def verify():
             candidate()
             observe(FILES)
+            recovery(True)
             delivery()
+            check_delivery_cleanup(data)
+            recovery(True)
 
         tx.need(tx.deploy(before, FILES, verify), "No update applied")
+        recovery(False)
         stamps = [Path(p).stat().st_ino for p in tx.FILES]
         tx.need(not tx.deploy(before, FILES, reject), "Retry repeated update")
         tx.need(
             stamps == [Path(p).stat().st_ino for p in tx.FILES], "Retry rewrote files"
         )
         installed(FILES)
+        recovery(False)
         say("Live update passed. Repeating it changed no files.")
     else:
         if case == "rollback":
