@@ -15,6 +15,7 @@ After a commit, run `python3 -IB workstation/recovery.py kit` and
 
 ## Review a change
 
+See [where code runs](docs/verification.md#where-code-runs) before moving helpers.
 Run [`./infra check`](docs/verification.md#check-the-repository) to check local edits offline.
 Run `./infra diff` to compare commits offline. Run `./infra test` to test
 a report update and rollback in the isolated VM. From a clean checkout,

@@ -13,8 +13,9 @@ uv pip install --offline --python .venv/bin/python -r requirements.txt -r requir
 ```
 
 The install uses cached wheels. Recovery uses only `requirements.txt`.
-Run `./infra lint` for Ruff, ty and ShellCheck alone. These check local edits
-without rewriting managed files. Fix all reported diagnostics before committing.
+Run `./infra lint` for Ruff, Python import checks, ty and ShellCheck.
+These check local edits without rewriting managed files. Fix all reported
+diagnostics before committing.
 
 The check discovers `tests/test_*.py` and includes workstation recovery.
 It runs on uncommitted edits without contacting the VPS or opening backups.
@@ -28,12 +29,34 @@ pushes and pull requests. The hosted runner fetches Git history and installs
 dependencies first. It then runs the checks as a regular user in a separate
 network namespace. The job needs no deployment credentials or backup access.
 
+## Where code runs
+
+| Location | Role |
+| --- | --- |
+| `tools/catalog.py` | Shared inventory and checksums. Uses only the standard library. |
+| `tools/recover.py` | Offline recovery. Imports the catalog directly from the recovery archive. |
+| `tools/controller/` | Compare commits, prepare packages and handle transport on the workstation. |
+| `tools/deployment/` | Standalone helpers included in the reporting package. |
+| `lab/controller/` | Select snapshots and drive the VM on the workstation. |
+| `lab/guest/` | Scripts and templates installed by the drill. |
+| `lab/compare.py` | Compute the same mailbox inventory on both sides. |
+
+The [import rules](../tests/check_imports.py) check Python import statements
+in `infra`, `tools/`, `lab/` and `workstation/`, including imports inside
+functions. They cannot see code loaded from strings. The [boundary tests](../tests/test_boundaries.py)
+also inspect the generated probes and the pinned rollback helper.
+
+Both lab archive builders use [recovery.paths](../lab/controller/recovery.paths).
+Only the catalog and recovery script travel from `tools/` to the recovery
+checkout. Keep their paths stable so the drill can provision the audited
+commit. Rehearsal sends the reviewed deployment helpers separately.
+
 ## Check deployment packaging
 
 The [reporting definition](../releases/reporting.json) pins full Git commit
-IDs and SHA-256 digests. Both packaging and rehearsal take `transaction.py`
-from the rollback commit and the other three helpers from `HEAD`.
-`controller_sha256` covers the separate controller copy of `transaction.py`.
+IDs and SHA-256 digests. Both packaging and rehearsal read `tools/transaction.py`
+from the rollback commit and the other three helpers from `tools/deployment/`
+at `HEAD`. `controller_sha256` covers `tools/controller/transaction.py` at `HEAD` only.
 The order of `paths` matters because the installer uses positional indexes.
 
 Run `./infra check` while editing in a checkout with full Git history.
