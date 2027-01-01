@@ -8,6 +8,7 @@ umask 077
 runner=.venv/bin/ansible-playbook
 python3 -IB tools/catalog.py
 python3 -IB tests/test_recovery.py
+python3 -IB tests/test_sources.py
 for play in playbooks/*.yml; do
     "$runner" --syntax-check "$play"
 done

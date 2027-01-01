@@ -1,0 +1,105 @@
+#!/bin/bash
+set -eEuo pipefail
+export LC_ALL=C.UTF-8
+umask 077
+exec 2>/dev/null
+echo
+report() { echo "RESULT $*"; }
+stage=boot
+trap 'report "Failure in $stage at line $LINENO"' ERR
+cd /opt/rebuild
+export ANSIBLE_HOME="$PWD/.ansible" ANSIBLE_CONFIG="$PWD/ansible.cfg"
+export ANSIBLE_NOCOLOR=True
+guard() {
+    [[ $(ls /sys/class/net) == lo ]]
+    [[ -z $(ss -H -lutn) && -z $(ip route show default) && -z $(ip -6 route show default) ]]
+    /usr/bin/python3 -IB tools/recover.py guard
+}
+guard
+[[ $(cat /sys/block/vdb/ro) == 1 ]]
+[[ $(cat /sys/block/vdb/serial) == R14S-IMPORT ]]
+[[ $(blockdev --getsize64 /dev/vdb) == MEDIA_SIZE ]]
+[[ ! -e /srv/r14s-recovery && ! -L /srv/r14s-recovery ]]
+swapoff -a
+install -d -m 755 /run/sshd
+report "Guest isolated. Transfer disk read-only. Mail services stopped."
+
+stage=extract
+echo "MEDIA_HASH  /dev/vdb" | sha256sum --quiet -c -
+install -d -m 700 /srv/r14s-recovery
+mount -t tmpfs -o mode=0700,size=800M,noexec,nosuid,nodev tmpfs /srv/r14s-recovery
+tar -C /srv/r14s-recovery --same-owner --numeric-owner --same-permissions -xf /dev/vdb
+mount -o remount,ro,noexec,nosuid,nodev /srv/r14s-recovery
+[[ $(findmnt --noheadings -o OPTIONS -T /srv/r14s-recovery) == ro,* ]]
+report "Transfer digest verified. Both source trees mounted read-only."
+
+stage=inventory
+/opt/controller/bin/python -IB - <<'PY'
+from pathlib import Path
+import subprocess
+import yaml
+
+
+def packages(lines):
+    return {row[0].split(":")[0]: row[1] for line in lines.splitlines()
+            if len(row := line.split()) >= 2}
+
+
+base = Path("/srv/r14s-recovery/full/var/lib/r14s-backup/inventory")
+original = packages((base / "packages").read_text())
+installed = packages(subprocess.check_output(["dpkg-query", "-W"], text=True))
+required = set(yaml.safe_load(Path("vars/bootstrap.yml").read_text())["recovery_packages"])
+if not required or not required <= installed.keys():
+    raise SystemExit("Missing packages")
+if not all((base / name).stat().st_size for name in ("manual", "services")):
+    raise SystemExit("Incomplete backup inventory")
+matches = sum(original.get(name) == installed[name] for name in required)
+print(f"RESULT All {len(required)} required packages installed. {matches} versions match the backup.")
+PY
+
+stage=restore
+if ! ./recover restore >/run/restore.log 2>&1; then
+    if grep -q '^TASK .Rebuild local' /run/restore.log; then
+        report "Alias map or filter compilation failed."
+    elif grep -q '^TASK .Validate both' /run/restore.log; then
+        report "Snapshot validation or import failed."
+    else
+        report "Restore stopped before import."
+    fi
+    exit 3
+fi
+report "Restore passed. Alias maps and Sieve binary rebuilt."
+
+stage=mail
+/usr/bin/python3 -IB - <<'PY'
+EXPECTED_MAIL=MAIL_TOTALS
+COMPARE_BODY
+PY
+
+stage=verification
+if ! ./recover verify >/run/verify.log 2>&1; then
+    report "Offline verification failed."
+    /usr/bin/python3 -IB - <<'CHECK'
+import runpy
+import subprocess
+
+recover = runpy.run_path("tools/recover.py")
+try:
+    recover["main"]("verify")
+except subprocess.CalledProcessError as exc:
+    print("RESULT Failed check", exc.cmd[0], "exit", exc.returncode)
+    for term in (b"permission denied", b"no such file", b"invalid", b"cannot load", b"expired"):
+        if term in exc.stderr.lower():
+            print("RESULT Error category", term.decode())
+except (OSError, ValueError, KeyError) as exc:
+    print("RESULT Verification error", type(exc).__name__)
+CHECK
+    exit 5
+fi
+report "Verification passed for TLS, DKIM, aliases, SSH and firewall settings."
+
+stage=isolation
+guard
+umount /srv/r14s-recovery
+rmdir /srv/r14s-recovery
+report "Source trees unmounted. No network listeners. Services still stopped."
