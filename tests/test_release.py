@@ -10,7 +10,8 @@ from pathlib import Path
 from unittest.mock import Mock, call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import live, transaction
+from tools.controller import transaction
+from tools.deployment import live
 
 
 class VerifyInstalled(unittest.TestCase):

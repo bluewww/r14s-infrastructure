@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import transport as t
+from tools.controller import transport as t
 
 TOKEN = "a" * 32
 

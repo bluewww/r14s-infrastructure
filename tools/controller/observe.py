@@ -11,7 +11,8 @@ import sys
 from pathlib import Path
 from xml.etree import ElementTree
 
-from tools import catalog, release
+from tools import catalog
+from tools.controller import release
 
 ZONE = "/etc/firewalld/zones/public.xml"
 

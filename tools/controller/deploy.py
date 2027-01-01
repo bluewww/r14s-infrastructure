@@ -11,17 +11,19 @@ import sys
 import zlib
 from dataclasses import dataclass
 
-from tools import observe, release, transport, upgrade
+from tools.controller import observe, release, transport, upgrade
 
 
 def helpers(current: str, report: release.ReportingRelease) -> dict[str, str]:
-    controller = observe.git("show", current + ":tools/transaction.py")
+    controller = observe.git("show", current + ":tools/controller/transaction.py")
     if hashlib.sha256(controller).hexdigest() != report.controller_sha256:
         raise RuntimeError("Unreviewed controller transaction.py")
     sources = {}
     for name, digest in report.helpers.items():
-        revision = report.rollback if name == "transaction.py" else current
-        raw = observe.git("show", revision + ":tools/" + name)
+        if name == "transaction.py":
+            raw = observe.git("show", report.rollback + ":tools/transaction.py")
+        else:
+            raw = observe.git("show", current + ":tools/deployment/" + name)
         if hashlib.sha256(raw).hexdigest() != digest:
             raise RuntimeError(f"Unreviewed reporting helper {name}")
         code = raw.decode()

@@ -12,7 +12,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import catalog, observe, release
+from tools import catalog
+from tools.controller import observe, release
 
 
 class Comparison(unittest.TestCase):

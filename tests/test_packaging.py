@@ -16,7 +16,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import catalog, deploy, observe, release, upgrade
+from tools import catalog
+from tools.controller import deploy, observe, release, upgrade
 
 TOKEN = "a" * 32
 
@@ -38,7 +39,7 @@ def unpack(command):
 
 class Packaging(unittest.TestCase):
     def setUp(self):
-        self.tools = catalog.ROOT / "tools"
+        self.project = catalog.ROOT
         definition = (catalog.ROOT / release.DEFINITION).read_bytes()
         self.report = release.parse(definition)
         objects = observe.git("rev-parse", "--git-path", "objects").decode().strip()
@@ -58,8 +59,13 @@ class Packaging(unittest.TestCase):
         self.definition = root / release.DEFINITION
         self.definition.parent.mkdir(exist_ok=True)
         self.definition.write_bytes(definition)
-        for name in self.report.helpers:
-            (root / "tools" / name).write_bytes((self.tools / name).read_bytes())
+        self.sources = {
+            name: Path("tools/deployment") / name for name in self.report.helpers
+        }
+        self.sources["transaction.py"] = Path("tools/controller/transaction.py")
+        for path in self.sources.values():
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_bytes((self.project / path).read_bytes())
         self.commit()
 
     def commit(self):
@@ -78,7 +84,7 @@ class Packaging(unittest.TestCase):
     def test_unreviewed_sources(self):
         for name in self.report.helpers:
             with self.subTest(helper=name):
-                path = catalog.ROOT / "tools" / name
+                path = catalog.ROOT / self.sources[name]
                 source = path.read_bytes()
                 path.write_bytes(source + b"\n")
                 self.commit()
@@ -93,12 +99,12 @@ class Packaging(unittest.TestCase):
         self.commit()
         with self.assertRaisesRegex(RuntimeError, "transaction.py"):
             deploy.prepare()
-        drill = runpy.run_path(str(self.tools.parent / "lab/drill"))
+        drill = runpy.run_path(str(self.project / "lab/drill"))
         with self.assertRaisesRegex(RuntimeError, "transaction.py"):
             drill["upgrade_files"](self.report.audited, observe.revision("HEAD"))
 
     def test_guest_helpers(self):
-        drill = runpy.run_path(str(self.tools.parent / "lab/drill"))
+        drill = runpy.run_path(str(self.project / "lab/drill"))
         update = drill["upgrade_files"](self.report.audited, observe.revision("HEAD"))
         install = drill["guest_files"]({}, update)
         with tempfile.TemporaryDirectory() as guest:
@@ -131,17 +137,19 @@ class Packaging(unittest.TestCase):
                     )
                 mail = "aliascheck.py" if client else "localmail.py"
                 self.assertEqual(
-                    data["mail"].encode(), (self.tools / mail).read_bytes()
+                    data["mail"].encode(),
+                    (self.project / self.sources[mail]).read_bytes(),
                 )
                 self.assertEqual(
-                    data["server"].encode(), (self.tools / "live.py").read_bytes()
+                    data["server"].encode(),
+                    (self.project / self.sources["live.py"]).read_bytes(),
                 )
                 self.assertEqual(
                     data["engine"].encode(), engine, "Rollback helper changed"
                 )
 
     def test_offline_command(self):
-        main = runpy.run_path(str(self.tools.parent / "infra"))["main"]
+        main = runpy.run_path(str(self.project / "infra"))["main"]
         out = io.StringIO()
         with (
             patch.object(deploy.transport, "preflight", side_effect=AssertionError),

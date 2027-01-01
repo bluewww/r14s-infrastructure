@@ -7,7 +7,7 @@ from dataclasses import dataclass, fields
 from types import MappingProxyType
 from typing import Literal
 
-from tools import transaction
+from tools.controller import transaction
 
 DEFINITION = "releases/reporting.json"
 HELPERS = ("transaction.py", "live.py", "localmail.py", "aliascheck.py")

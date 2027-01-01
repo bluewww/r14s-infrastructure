@@ -3,7 +3,8 @@
 import hashlib
 from dataclasses import replace
 
-from tools import catalog, observe, transaction
+from tools import catalog
+from tools.controller import observe, transaction
 
 HEALTH = "/usr/local/lib/r14s-health.py"
 

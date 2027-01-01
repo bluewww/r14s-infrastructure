@@ -86,7 +86,7 @@ def restore(disk):
 
 
 def upgrade_files(base, target):
-    from tools import deploy, observe, upgrade
+    from tools.controller import deploy, observe, upgrade
 
     files = deploy.helpers(target, observe.reporting(target))
     candidate = upgrade.plan(base, target, rehearsal=True)
@@ -170,7 +170,7 @@ def main():
     revision = "HEAD"
     update = {}
     if args.upgrade_from is not None:
-        from tools import observe
+        from tools.controller import observe
 
         revision = observe.revision(args.upgrade_from)
         target = observe.revision("HEAD")

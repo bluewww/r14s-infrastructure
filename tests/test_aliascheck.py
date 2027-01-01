@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import aliascheck as check
+from tools.deployment import aliascheck as check
 
 LOG = """host dovecot: imap-login: Login: user=<bluew>, method=PLAIN, TLS, session=<test>
 host postfix/submission/smtpd[12]: ABC: client=private, sasl_method=PLAIN, sasl_username=bluew

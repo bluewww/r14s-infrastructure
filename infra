@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-from tools import observe
+from tools.controller import observe
 
 
 def main(args):
@@ -41,7 +41,7 @@ def main(args):
             )
     opts = parser.parse_args(args)
     if opts.action == "release-check":
-        from tools import deploy
+        from tools.controller import deploy
 
         try:
             deploy.check()
@@ -53,7 +53,7 @@ def main(args):
             )
         return 0
     if opts.action in ("deploy", "verify", "rollback"):
-        from tools import deploy
+        from tools.controller import deploy
 
         try:
             deploy.main(opts.action, getattr(opts, "client_test", False))
