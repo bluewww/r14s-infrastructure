@@ -30,22 +30,34 @@ network namespace. The job needs no deployment credentials or backup access.
 
 ## Check deployment packaging
 
-Run `python3 -IB tests/test_packaging.py` in a checkout with full Git history.
-The suite builds a temporary commit with the reviewed report and the working
-copies of the mail and verification helpers. It decodes each command
-without running it.
-It compares the report files to the lab plan and the rollback helper to
-`f392092`. Both the lab and the deployment package use that revision of
-`tools/transaction.py`. The installer checks the saved helper byte for byte.
+The [reporting definition](../releases/reporting.json) pins full Git commit
+IDs and SHA-256 digests. Both packaging and rehearsal take `transaction.py`
+from the rollback commit and the other three helpers from `HEAD`.
+`controller_sha256` covers the separate controller copy of `transaction.py`.
+The order of `paths` matters because the installer uses positional indexes.
 
-Run `python3 -IB tests/test_transaction.py` to exercise the controller copy
-with temporary files and a simulated timer. The controller distinguishes
-a missing receipt, a pending update with a timer, and a confirmed release.
-Only the controller copy validates the entire pending record against
-the original snapshot before confirmation.
+Run `./infra check` while editing in a checkout with full Git history.
+It includes these tests.
 
-Before changing either pin, compare the pending and confirmed JSON bytes
-and test rollback, timeout, and reboot with both versions.
+- `python3 -IB tests/test_definition.py` checks the definition and rejects
+  changes to the file list or receipt format.
+- `python3 -IB tests/test_packaging.py` makes a temporary commit using the
+  approved configuration, working definition and working helpers. It decodes
+  all three commands and compares the packaged files to Git. It also checks
+  the helper bytes prepared for the guest.
+- `python3 -IB tests/test_transaction.py` runs the digest-checked rollback
+  helper with temporary files and a simulated timer. The controller reads
+  and rewrites its pending and confirmed receipts byte for byte. The helper
+  then restores the originals. Format 1 names the existing JSON layout.
+  No version field is added to the saved receipt.
+
+Only the controller validates the entire pending record against the original
+snapshot before confirmation. Before changing either transaction pin, test
+rollback, timeout and reboot with both versions. The installer compares the
+saved helper byte for byte, so a different helper needs a recovery plan for
+existing installations.
+
+After committing, [check the release offline](changes.md#check-the-release-offline).
 
 ## Check a restore
 

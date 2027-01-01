@@ -18,7 +18,8 @@ git diff --cached
 Commit the reviewed files. Keep passwords, keys, mail and private maps
 out of Git. Run `./infra status` for a summary or `./infra diff` for the patch.
 
-Both commands compare the audited commit `aecdb0a` with `HEAD`. They ignore
+Both commands compare the audited commit in the committed
+[release definition](../releases/reporting.json) with `HEAD`. They ignore
 uncommitted edits. Set `--base REF` and `--target REF` to compare other commits
 with the same catalog format. A missing or stale catalog stops the check.
 
@@ -45,6 +46,24 @@ Each case boots a separate snapshot of the restored disk.
 Each boot checks SSH, sender aliases, inbound delivery and the other
 [recovery checks](verification.md). The lab discards the snapshots after testing.
 
+## Check the release offline
+
+Run `./infra release-check` from a clean checkout with full Git history.
+It displays the audited and approved commits, the rollback helper revision,
+the receipt format and the three managed paths. It builds the local mail,
+client mail and verification commands without running them. It needs no
+credentials, backups or VM.
+
+The check requires the managed files at `HEAD` to match the approved commit.
+Only the health report and its two generated files may differ from the
+audited commit. The checker logic must stay the same. You can rehearse a
+candidate with `./infra test` before it is approved.
+
+Treat edits to [reporting.json](../releases/reporting.json) as release
+decisions. Review the configuration commit and [helper pins](verification.md#check-deployment-packaging)
+before committing the definition separately. `./infra prepare` updates
+generated checksums only. It never approves a release.
+
 ## Check the VPS
 
 Only use this command when you intend to contact production.
@@ -69,7 +88,7 @@ Run this command from a clean checkout after the lab passes.
 ./infra deploy --production
 ```
 
-Only the report files from `fd3faeb` can go live. The update counts fatal
+Only the approved report files can go live. The update counts fatal
 errors from the Postfix master process. It leaves mail and SSH settings alone.
 The command checks services, backups and aliases before installation.
 
@@ -112,7 +131,8 @@ From a root console on the VPS, the equivalent recovery command is
 `/usr/bin/python3 -IB /var/lib/r14s-deploy/transaction.py rollback`.
 Recovery stops on an unrelated edit. Inspect the affected files first.
 
-The boot service and root-only helper stay installed after rollback.
+Rollback uses the installed helper even if Git or the release definition is
+unavailable. The boot service and root-only helper stay installed after rollback.
 They do nothing at boot without a pending transaction. The saved copies
 live on the VPS disk. Use the [recovery procedure](recovery.md) if the
 VPS cannot boot or the disk is lost.
