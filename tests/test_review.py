@@ -17,6 +17,14 @@ scope = worker["matches"].__globals__
 
 
 class Review(unittest.TestCase):
+    def test_postfix_daemons(self):
+        events = runpy.run_path(str(catalog.FILES / "usr/local/lib/r14s-health.py"))["events"]
+        for name in ("master", "qmgr", "smtp", "smtpd"):
+            for reason in ("fatal", "panic"):
+                line = f"host postfix/{name}[432]: {reason}: service failed"
+                self.assertEqual(list(events(line)), ["postfix_fatal"])
+        self.assertEqual(list(events("host postfix/master[42]: daemon started")), [])
+
     def test_zone(self):
         original = (catalog.FILES / worker["ZONE"][1:]).read_bytes()
         equivalent = worker["equivalent_zone"]

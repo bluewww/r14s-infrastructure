@@ -34,7 +34,7 @@ def monday(now):
 def events(text):
     # Return fixed categories only. No IPs, user names, queue IDs or recipient information.
     m = re.search(
-        r"\s(postfix/(?:submission/smtpd|smtps/smtpd|smtpd|local|smtp|pipe|bounce|qmgr|cleanup|lmtp)|opendkim|dovecot|spamd|sshd)(?:\[\d+\])?: (.*)",
+        r"\s(postfix/(?:submission/smtpd|smtps/smtpd|smtpd|local|smtp|pipe|bounce|master|qmgr|cleanup|lmtp)|opendkim|dovecot|spamd|sshd)(?:\[\d+\])?: (.*)",
         text,
     )
     if not m:

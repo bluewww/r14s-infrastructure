@@ -266,7 +266,7 @@
     },
     "/usr/local/lib/r14s-health.py": {
       "mode": "0644",
-      "sha256": "1174b0cc3c4bbff9282d8cc931a2bd9922e3127530f375437077930c32647815"
+      "sha256": "25b9210d14d9cdf1e49febff28244a5d5bc635de3fa1067706382c6eec470f05"
     },
     "/usr/local/lib/r14s-mailreports.py": {
       "mode": "0644",

@@ -261,7 +261,7 @@ def dkim():
 
 ZONE = "/etc/firewalld/zones/public.xml"
 WORKER = "/usr/local/lib/r14s-7b.py"
-MANIFEST_SHA = "03b40b92347a6547998cd176b04a4bced37970c1cd7a63c194ef46aeda271b32"
+MANIFEST_SHA = "7a3efe51458f4a2b8b35b48b5cbe3af4418229f1471fd9363645860e4b9e8ac4"
 MODES = {}
 
 
