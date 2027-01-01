@@ -67,6 +67,8 @@ class Sources(unittest.TestCase):
         fixture.setUp()
         fixture.put(fixture.full, "/var/lib/r14s-backup/inventory/packages")
         fixture.guest.chmod(0o700)
+        mtime_ns = 1_700_000_000_123_456_789
+        os.utime(fixture.message, ns=(mtime_ns, mtime_ns))
         snapshots = {"mail": fixture.mail, "full": fixture.full}
         stamp = int(time.time()) - 10
 
@@ -144,7 +146,10 @@ class Sources(unittest.TestCase):
             self.assertFalse(any(path.startswith("full/home") for path in paths))
             item = archive.getmember("mail/home/bluew/Mail/Inbox/cur/123:2,S")
             self.assertEqual((item.uid, item.gid), (1000, 1000))
-            self.assertEqual(archive.extractfile(item).read(), b"latest")
+            self.assertEqual(item.pax_headers["mtime"], "1700000000.123456789")
+            message = archive.extractfile(item)
+            assert message is not None
+            self.assertEqual(message.read(), b"latest")
             self.assertEqual(
                 archive.getmember(
                     "full/etc/letsencrypt/live/r14s.ch/privkey.pem"

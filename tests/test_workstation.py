@@ -116,7 +116,11 @@ done
         with self.assertRaises(r.Problem):
             kit.crypt(data, decrypt=True)
         with tarfile.open(fileobj=io.BytesIO(raw)) as arc:
-            entries = {f.name: arc.extractfile(f).read() for f in arc}
+            entries = {}
+            for member in arc:
+                stream = arc.extractfile(member)
+                assert stream is not None
+                entries[member.name] = stream.read()
         self.assertEqual(entries.pop("SHA256SUMS"), kit.manifest(entries))
         self.assertNotIn("ignored", json.loads(entries["swiss-device.json"]))
         bundle = r.DATA / "fixture.bundle"

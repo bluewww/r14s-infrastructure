@@ -263,7 +263,10 @@ def package(root: Path):
                 )
                 if item.isfile():
                     ns = path.stat().st_mtime_ns
-                    item.pax_headers["mtime"] = f"{ns // 10**9}.{ns % 10**9:09d}"
+                    item.pax_headers = {
+                        **item.pax_headers,
+                        "mtime": f"{ns // 10**9}.{ns % 10**9:09d}",
+                    }
                     with path.open("rb") as src:
                         tar.addfile(item, src)
                 else:

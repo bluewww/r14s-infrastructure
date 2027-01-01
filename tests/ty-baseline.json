@@ -48,30 +48,6 @@
         "endColumn": 14,
         "lineCount": 1
       }
-    ],
-    "lab/sources.py": [
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 20,
-        "endColumn": 45,
-        "lineCount": 1
-      }
-    ],
-    "tests/test_sources.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 29,
-        "endColumn": 59,
-        "lineCount": 1
-      }
-    ],
-    "tests/test_workstation.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 31,
-        "endColumn": 54,
-        "lineCount": 1
-      }
     ]
   }
 }
