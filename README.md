@@ -12,3 +12,8 @@ SSH, mail, aliases and filtering in a disposable VM. See [lab setup](lab/README.
 
 After a commit, run `python3 -IB workstation/recovery.py kit` and
 [store the new encrypted kit](workstation/README.md) off this machine.
+
+## Review a change
+
+Run `./infra diff` to compare commits offline. Run `./infra test` to test
+a report update and rollback in the isolated VM. See [the workflow](docs/changes.md).
