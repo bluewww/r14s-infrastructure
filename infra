@@ -17,6 +17,7 @@ def main(args):
         return observe.main(args)
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(required=True, dest="action")
+    commands.add_parser("doctor", help="diagnose offline check prerequisites")
     commands.add_parser("status", help="list managed changes between commits")
     commands.add_parser("diff", help="show managed changes between commits")
     for name, description in (
@@ -47,6 +48,10 @@ def main(args):
                 help="wait for a message from your mail client instead of the local test",
             )
     opts = parser.parse_args(args)
+    if opts.action == "doctor":
+        from tools.controller import doctor
+
+        return doctor.main()
     if opts.action == "release-check":
         from tools.controller import deploy
 
