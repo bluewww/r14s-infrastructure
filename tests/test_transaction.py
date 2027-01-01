@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import observe, transaction as tx
+from tools import transaction as tx
 
 
 class Transactions(unittest.TestCase):
@@ -48,12 +48,12 @@ class Transactions(unittest.TestCase):
         return {
             "before": {p: "6f6c6400" for p in tx.FILES},
             "after": {p: "6e6577ff" for p in tx.FILES},
-            "revision": observe.RELEASE,
+            "revision": "a" * 40,
             "boot": self.boot.read_text().strip(),
         }
 
     def deploy(self, verify):
-        return tx.deploy(self.before, self.after, verify, revision=observe.RELEASE)
+        return tx.deploy(self.before, self.after, verify, revision="a" * 40)
 
     def test_confirm_retry_and_manual_rollback(self):
         def verify():

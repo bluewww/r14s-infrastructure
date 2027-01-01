@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import live, observe, transaction
+from tools import live, transaction
 
 
 class VerifyInstalled(unittest.TestCase):
@@ -86,10 +86,10 @@ class Release(unittest.TestCase):
         record = root / "transaction.json"
         before = {key: b"original" for key in transaction.FILES}
         after = {key: b"new" for key in transaction.FILES}
-        data = {"revision": observe.RELEASE, "engine": "helper"}
+        data = {"revision": "a" * 40, "engine": "helper"}
         saved = {
             "boot": "1636cc48-4561-4da2-8908-349e4e165270",
-            "revision": observe.RELEASE,
+            "revision": "a" * 40,
             "before": {key: value.hex() for key, value in before.items()},
             "after": {key: value.hex() for key, value in after.items()},
         }

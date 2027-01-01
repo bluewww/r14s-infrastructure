@@ -9,18 +9,19 @@ import shlex
 import sys
 import zlib
 
-from tools import observe, transaction, transport
+from tools import observe, transport
 
 
 def build(token, client_test=False, *, verify_only=False):
     current = observe.revision("HEAD")
+    report = observe.reporting(current)
     if observe.git("status", "--porcelain") or observe.read_tree(
         current
-    ) != observe.read_tree(observe.RELEASE):
+    ) != observe.read_tree(report.approved):
         raise RuntimeError("Expected a clean checkout with the reviewed report")
-    old, new = observe.read_tree(observe.AUDITED), observe.read_tree(observe.RELEASE)
+    old, new = observe.read_tree(report.audited), observe.read_tree(report.approved)
     if {p for p in old.keys() | new.keys() if old.get(p) != new.get(p)} != set(
-        transaction.FILES
+        report.paths
     ):
         raise RuntimeError("Unexpected production file list")
 
@@ -31,19 +32,18 @@ def build(token, client_test=False, *, verify_only=False):
 
     def image(rev):
         return {
-            p: observe.git("show", rev + ":files" + p).decode()
-            for p in transaction.FILES
+            p: observe.git("show", rev + ":files" + p).decode() for p in report.paths
         }
 
     data = dict(
-        engine=source("transaction", observe.ROLLBACK),
+        engine=source("transaction", report.rollback),
         mail=source("aliascheck" if client_test else "localmail"),
         client_test=client_test,
         verify_only=verify_only,
         server=source("live"),
-        before=image(observe.AUDITED),
-        after=image(observe.RELEASE),
-        revision=observe.RELEASE,
+        before=image(report.audited),
+        after=image(report.approved),
+        revision=report.approved,
     )
     packed = base64.b64encode(zlib.compress(json.dumps(data).encode(), 9)).decode()
     program = f"""import base64,json,zlib

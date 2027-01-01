@@ -15,9 +15,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lab import upgrade
-from tools import catalog, deploy, observe
+from tools import catalog, deploy, observe, release
 
-ROLLBACK_REVISION = "f392092bff1a5b30cb630205163309bd89748d72"
 TOKEN = "a" * 32
 
 
@@ -39,6 +38,8 @@ def unpack(command):
 class Packaging(unittest.TestCase):
     def setUp(self):
         self.tools = catalog.ROOT / "tools"
+        definition = (catalog.ROOT / release.DEFINITION).read_bytes()
+        self.report = release.parse(definition)
         objects = observe.git("rev-parse", "--git-path", "objects").decode().strip()
         objects = (catalog.ROOT / objects).resolve()
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -47,13 +48,16 @@ class Packaging(unittest.TestCase):
         info = root / ".git/objects/info"
         info.mkdir(exist_ok=True)
         (info / "alternates").write_text(f"{objects}\n")
-        for rev in (observe.AUDITED, observe.RELEASE, ROLLBACK_REVISION):
+        for rev in (self.report.audited, self.report.approved, self.report.rollback):
             try:
                 observe.revision(rev)
             except subprocess.CalledProcessError:
                 self.fail(f"Missing {rev}. Run packaging checks with full Git history.")
-        observe.git("checkout", "-q", "--detach", observe.RELEASE)
-        for name in ("transaction.py", "live.py", "localmail.py", "aliascheck.py"):
+        observe.git("checkout", "-q", "--detach", self.report.approved)
+        self.definition = root / release.DEFINITION
+        self.definition.parent.mkdir(exist_ok=True)
+        self.definition.write_bytes(definition)
+        for name in self.report.helpers:
             (root / "tools" / name).write_bytes((self.tools / name).read_bytes())
         self.commit()
 
@@ -72,37 +76,37 @@ class Packaging(unittest.TestCase):
 
     def test_controller_transaction_source(self):
         self.assertEqual(
-            observe.git("rev-parse", "HEAD:tools/transaction.py").decode().strip(),
-            "66ce4b6516dc03effc11949a31c4f7e6c433a729",
+            catalog.digest(self.tools / "transaction.py"),
+            self.report.controller_sha256,
             "Review controller changes against the pinned rollback helper",
         )
 
     def test_guest_rollback_helper(self):
         drill = runpy.run_path(str(self.tools.parent / "lab/drill"))
-        candidate = upgrade.plan(observe.AUDITED, observe.RELEASE)
-        install = drill["guest_files"]({}, candidate, observe.AUDITED)
+        candidate = upgrade.plan(self.report.audited, self.report.approved)
+        install = drill["guest_files"]({}, candidate, self.report.audited)
         with tempfile.TemporaryDirectory() as guest:
             subprocess.run(
                 ["bash", "-eu"], input=install, text=True, cwd=guest, check=True
             )
             self.assertEqual(
                 (Path(guest) / "transaction.py").read_bytes(),
-                observe.git("show", ROLLBACK_REVISION + ":tools/transaction.py"),
+                observe.git("show", self.report.rollback + ":tools/transaction.py"),
             )
 
     def test_release_matches_rehearsal(self):
-        candidate = upgrade.plan(observe.AUDITED, observe.revision("HEAD"))
+        candidate = upgrade.plan(self.report.audited, observe.revision("HEAD"))
         originals = {
-            name: observe.git("show", observe.AUDITED + ":files" + name)
+            name: observe.git("show", self.report.audited + ":files" + name)
             for name in candidate
         }
-        engine = observe.git("show", ROLLBACK_REVISION + ":tools/transaction.py")
+        engine = observe.git("show", self.report.rollback + ":tools/transaction.py")
         for client, verify in ((False, False), (True, False), (False, True)):
             with self.subTest(client_test=client, verify_only=verify):
                 data = unpack(deploy.build(TOKEN, client, verify_only=verify))
                 self.assertIs(data["client_test"], client)
                 self.assertIs(data["verify_only"], verify)
-                self.assertEqual(data["revision"], observe.RELEASE)
+                self.assertEqual(data["revision"], self.report.approved)
                 for key, image in (("before", originals), ("after", candidate)):
                     self.assertEqual(
                         {k: v.encode() for k, v in data[key].items()}, image
@@ -138,10 +142,11 @@ class Packaging(unittest.TestCase):
     def test_release_with_extra_file(self):
         (catalog.FILES / "etc/extra.conf").touch()
         self.refresh()
-        with (
-            patch.object(observe, "RELEASE", observe.revision("HEAD")),
-            self.assertRaisesRegex(RuntimeError, "Unexpected production file list"),
-        ):
+        data = json.loads(self.definition.read_bytes())
+        data["approved"] = observe.revision("HEAD")
+        self.definition.write_bytes(catalog.encoded(data))
+        self.commit()
+        with self.assertRaisesRegex(RuntimeError, "Unexpected production file list"):
             deploy.build(TOKEN)
 
 

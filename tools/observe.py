@@ -11,11 +11,8 @@ import sys
 from pathlib import Path
 from xml.etree import ElementTree
 
-from tools import catalog
+from tools import catalog, release
 
-AUDITED = "aecdb0aab2a1454b0fd27fd5c1cd84e93aaf6f96"
-RELEASE = "fd3faebfa84760eed7ea6b19cbff28b5186cb155"
-ROLLBACK = "f392092bff1a5b30cb630205163309bd89748d72"
 ZONE = "/etc/firewalld/zones/public.xml"
 
 
@@ -35,6 +32,14 @@ def revision(ref):
         .decode()
         .strip()
     )
+
+
+def reporting(ref: str = "HEAD") -> release.ReportingRelease:
+    report = release.parse(git("show", ref + ":" + release.DEFINITION))
+    for commit in (report.audited, report.approved, report.rollback):
+        if revision(commit) != commit:
+            raise ValueError("Release pins must identify commits directly")
+    return report
 
 
 def read_tree(rev: str) -> catalog.Catalog:
@@ -132,22 +137,23 @@ def committed(changes, revision):
     return changes
 
 
-def probe_source(revision, hostname):
+def probe_source(revision: str, *, approved: str | None = None):
+    hostname = "trashbox" if approved else "r14s-lab"
     entries = read_tree(revision)
     entries.update(
         {name: catalog.Entry("0644", pin) for name, pin in catalog.PRIVATE.items()}
     )
     expected = services(git("show", revision + ":files" + ZONE))
     update = ""
-    if hostname == "trashbox":
+    if approved:
         changes = {
             name: meta
-            for name, meta in read_tree(RELEASE).items()
+            for name, meta in read_tree(approved).items()
             if entries[name] != meta
         }
         update = (
             inspect.getsource(committed)
-            + f"entries.update(committed({catalog.as_dict(changes)!r},{RELEASE!r}))\n"
+            + f"entries.update(committed({catalog.as_dict(changes)!r},{approved!r}))\n"
         )
     code = (
         "import hashlib,socket,sys\nfrom pathlib import Path\nfrom xml.etree import ElementTree\n"
@@ -161,10 +167,10 @@ def probe_source(revision, hostname):
     return list(entries), code
 
 
-def production():
+def production(report: release.ReportingRelease):
     if not sys.stdin.isatty():
         raise ValueError("Use an interactive terminal for sudo")
-    entries, code = probe_source(AUDITED, "trashbox")
+    entries, code = probe_source(report.audited, approved=report.approved)
     command = shlex.join(
         ["sudo", "-p", "SUDO\n", "--", "/usr/bin/python3", "-IB", "-c", code]
     )
@@ -185,14 +191,14 @@ def production():
         command,
     ]
     rows = []
-    base = AUDITED
+    base = report.audited
     with subprocess.Popen(ssh, stdout=subprocess.PIPE) as proc:
         assert proc.stdout is not None
         for line in proc.stdout:
             if line.strip() == b"SUDO":
                 print("sudo password on r14s.ch", file=sys.stderr, flush=True)
-            elif line.strip() == b"RELEASE " + RELEASE.encode():
-                base = RELEASE
+            elif line.strip() == b"RELEASE " + report.approved.encode():
+                base = report.approved
             elif line.startswith(b"R14S "):
                 rows.append(line[5:].strip())
     if (
@@ -221,7 +227,7 @@ def main(args):
         prog="infra", description=__doc__, allow_abbrev=False
     )
     parser.add_argument("action", choices=["status", "diff"])
-    parser.add_argument("--base", default=AUDITED)
+    parser.add_argument("--base")
     parser.add_argument("--target", default="HEAD")
     parser.add_argument(
         "--production",
@@ -230,11 +236,13 @@ def main(args):
     )
     opts = parser.parse_args(args)
     try:
-        base, target = revision(opts.base), revision(opts.target)
-        if opts.production and base != AUDITED:
+        report = reporting()
+        base = report.audited if opts.base is None else revision(opts.base)
+        target = revision(opts.target)
+        if opts.production and base != report.audited:
             raise ValueError("Production requires the audited baseline")
         if opts.production:
-            base, result = production()
+            base, result = production(report)
         before = read_tree(base)
         after = read_tree(target) if target != base else before
         print(f"Git {base[:12]} -> {target[:12]} (committed files only)")

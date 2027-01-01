@@ -22,7 +22,7 @@ def main(args):
     commands.add_parser("check", help="run offline repository checks with synthetic data")
     commands.add_parser("prepare", help="refresh local checksums before committing")
     test = commands.add_parser("test", help="deploy and roll back in disposable VMs")
-    test.add_argument("--base", default=observe.AUDITED, help="trusted starting commit")
+    test.add_argument("--base", help="trusted starting commit")
     for name, description in (
         ("deploy", "install the reviewed reporting change on r14s.ch"),
         ("verify", "test local mail and rollback readiness on the confirmed release"),
@@ -56,7 +56,11 @@ def main(args):
     elif opts.action == "prepare":
         cmd = [sys.executable, "-IB", "tools/catalog.py", "--refresh"]
     else:
-        cmd = ["./lab/drill", "--upgrade-from", opts.base]
+        try:
+            base = observe.reporting().audited if opts.base is None else opts.base
+        except (OSError, ValueError, subprocess.SubprocessError):
+            sys.exit("Cannot read the committed reporting release")
+        cmd = ["./lab/drill", "--upgrade-from", base]
     return subprocess.call(cmd, cwd=ROOT)
 
 

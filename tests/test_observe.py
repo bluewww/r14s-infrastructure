@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import shlex
 import subprocess
 import sys
@@ -11,11 +12,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import catalog, observe
+from tools import catalog, observe, release
 
 
 class Comparison(unittest.TestCase):
     def setUp(self):
+        self.data = json.loads((catalog.ROOT / release.DEFINITION).read_bytes())
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.files = self.root / "files"
         self.enterContext(patch.multiple(catalog, ROOT=self.root, FILES=self.files))
@@ -32,8 +34,12 @@ class Comparison(unittest.TestCase):
         self.zone = self.files / observe.ZONE[1:]
         self.zone.write_text('<zone><service name="ssh"/></zone>\n')
         self.commit()
-        self.enterContext(patch.object(observe, "AUDITED", observe.revision("HEAD")))
-        self.enterContext(patch.object(observe, "RELEASE", observe.revision("HEAD")))
+        base = observe.revision("HEAD")
+        self.data.update(audited=base, approved=base, rollback=base)
+        self.definition = self.root / release.DEFINITION
+        self.definition.parent.mkdir()
+        self.definition.write_bytes(catalog.encoded(self.data))
+        self.commit()
 
     def commit(self, refresh=True):
         if refresh:
@@ -124,16 +130,24 @@ class Comparison(unittest.TestCase):
             rc, text = self.call("status", "--production")
             self.zone.write_text('<zone><service name="imap"/></zone>\n')
             self.commit()
-            with patch.object(observe, "RELEASE", observe.revision("HEAD")):
-                payload = "RELEASE " + observe.RELEASE + "\nR14S =====\n"
-                ok, summary = self.call("status", "--production")
-                self.assertEqual(ok, 0)
-                self.assertIn("Planned changes 0", summary)
+            self.data["approved"] = observe.revision("HEAD")
+            self.definition.write_bytes(catalog.encoded(self.data))
+            self.commit()
+            payload = "RELEASE " + self.data["approved"] + "\nR14S =====\n"
+            ok, summary = self.call("status", "--production")
+            self.assertEqual(ok, 0)
+            self.assertIn("Planned changes 0", summary)
             payload = "R14S ~=D\n"
             self.assertEqual(self.call("status", "--production")[0], 2)
         self.assertEqual(rc, 1)
         self.assertIn("5 paths. Differences found 1", text)
         self.assertNotIn("private data", text)
+
+    def test_committed_definition(self):
+        self.definition.write_bytes(b"{}")
+        self.assertEqual(self.call("status")[0], 0)
+        self.commit()
+        self.assertEqual(self.call("status")[0], 2)
 
     def test_zone(self):
         self.assertEqual(
