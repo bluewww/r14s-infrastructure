@@ -1,154 +1,137 @@
-# Recover the r14s.ch mail server
+# Recover r14s.ch
 
-Phase 8A.1 ends with the local checks in the [README](../README.md).
-Use this procedure later for the Phase 8B rehearsal or an authorized recovery.
-The playbooks leave services stopped. Keep the console open throughout.
+Use a fresh Debian 12 amd64 disk on a new VPS or on the original VPS.
+Keep the old disk and its mail queue. If you have a working server, leave it
+in service until you can account for mail received since the snapshot.
+If you suspect a compromise, isolate it and choose an earlier backup.
 
-1. **Choose a safe recovery time.** Record the incident time in UTC.
-   If you suspect compromise, use a snapshot from before the first possible intrusion.
-   Preserve the old disk and any surviving queue for separate review.
-   Record the last mail you can recover and the gap to the outage.
-   Do not assume a live filesystem backup captured every delivery.
+For a rehearsal, use [the local drill](../lab/README.md). Never put the
+lab disk into service. Its serial console logs in as root without a password.
 
-2. **Verify access on a trusted recovery workstation.** Use the shared Swiss Backup
-   S3 credentials, restic password file, and trusted repository ID.
-   See [the workstation kit](../workstation/README.md) for credential recovery.
-   Stop if any item is missing. Never put secrets or extracts in Git.
-   Use a private root shell with tracing off and `umask 077`.
-   Export `RESTIC_PASSWORD_FILE` and supply S3 access through the private environment.
-   Wait for repository maintenance to finish before reading without locks.
+## Select the backups
 
-   ```sh
-   export RESTIC_REPOSITORY=s3:https://s3.swiss-backup02.infomaniak.com/default/r14s/server
-   recovery_restic() {
-       restic --no-cache --no-lock -o s3.bucket-lookup=path "$@"
-   }
-   pin="a042c0d7aa203f1ad6e0a7583086f11e20d0f36cdd2f9b8fa2ad04e941816c27"
-   read_id='import json, sys; print(json.load(sys.stdin)["id"], end="")'
-   got=$(recovery_restic cat config | python3 -c "$read_id" | sha256sum)
-   test "${got%% *}" = "$pin" || exit 1
-   ```
+1. On a trusted workstation, open the [encrypted kit](../workstation/RECOVER.txt).
+   Follow its steps to verify the Git bundle and either Restic repository.
+   Keep that shell open. The commands below use its `recovery_restic` function.
+   Keep the kit and repository credentials off the replacement.
+2. Choose a recovery time in UTC. Check snapshot times, host, paths and tags.
+   Use IDs from the repository you opened. The replica has different IDs.
+   Set `FULL_ID` to the latest safe full snapshot. Set `MAIL_ID` to the latest
+   compatible mail snapshot. If the full snapshot has newer mail, use its ID
+   for both. Record the gap between the last backup and the outage.
+3. Mount an empty encrypted volume at `/srv/r14s-recovery`. As root, extract
+   the selected snapshots. Stop on any warning. Retry on an empty volume.
 
-   This checks the repository ID against the SHA-256 recorded in the audit.
-   Compare against the independently stored kit too.
-   Never initialize, unlock, forget, or prune the repository during recovery.
+```sh
+set -eu
+umask 077
+cd /srv/r14s-recovery
+mountpoint -q .
+chmod 700 .
+mkdir full mail
+recovery_restic restore "${FULL_ID:?}" --verify --target "$PWD/full"
+recovery_restic restore "${MAIL_ID:?}" --verify --target "$PWD/mail" \
+    --include /home --include /var/mail --include /var/lib/dovecot
+```
 
-3. **Select two sources.** Run `recovery_restic snapshots --host r14s.ch --json`.
-   Check the host, tags, times, and paths. Record the full IDs and UTC times.
-   Set `FULL_ID` to the newest safe `full` snapshot. Set `MAIL_ID` to the newest
-   compatible safe `mail` snapshot. If the full copy has newer mail or no separate
-   mail copy is usable, run `MAIL_ID=$FULL_ID`. Check account changes between dates.
-   The snapshot host is the domain. The original system hostname was `trashbox`.
+Compare `full/var/lib/r14s-backup/inventory/{packages,manual,services}`
+with the [package and account list](../vars/bootstrap.yml). Review differences.
+The restore selects private files and one Maildir. It ignores the old
+compiled filter, package database, SSH credentials, cron jobs and live queue.
+Keep the extracts until you have checked delivery and rollback.
 
-4. **Extract once into empty directories.** Mount encrypted storage at
-   `/srv/r14s-recovery` with root-only access. Allow space for both extracts
-   and the restored server.
+## Prepare the replacement
 
-   ```sh
-   set -e
-   cd /srv/r14s-recovery
-   mkdir -m 700 full mail
-   recovery_restic restore "${FULL_ID:?}" --verify --target "$PWD/full"
-   recovery_restic restore "${MAIL_ID:?}" --verify --target "$PWD/mail" \
-       --include /home --include /var/mail --include /var/lib/dovecot
-   ```
+Use a private provider console with root access. This procedure requires
+a clean KVM or QEMU guest. If the provider cannot detach all virtual network
+adapters, prepare a separate clean disk in an offline VM before import.
+Keep the original disk detached. The playbooks refuse a live host.
 
-   Follow [restic 0.14 restore guidance](https://restic.readthedocs.io/en/v0.14.0/050_restore.html).
-   Stop on warnings or missing roots. Retry in fresh directories.
-   Keep both trees read-only in the VM at the same paths. Preserve numeric owners,
-   modes, and symlinks. Leave repository credentials on the workstation.
+1. Install Debian 12 amd64 with `python3-apt`, `iproute2`, CA certificates
+   and timezone data. Leave the IDs in `vars/bootstrap.yml` free.
+   Omit Exim, SSH, etckeeper and the mail stack. Keep the provider's boot,
+   filesystem and network configuration. Check the clock. The existing
+   maintenance schedule uses `America/New_York`.
+2. Place a trusted, root-owned checkout in `/opt/rebuild`. Prepare Python
+   3.13 at `/opt/python/bin/python3.13` and the [pinned wheels](../requirements.txt)
+   in `/opt/wheels`. Leave Debian's system Python in place. With package
+   access still available, prepare the controller and cache all packages.
+   Do this before attaching any private data.
 
-5. **Check the inventory.** Read `packages`, `manual`, and `services` under
-   `full/var/lib/r14s-backup/inventory`. Compare installed versions, manual
-   packages, and enabled units with the intended build. Resolve missing packages
-   offline. Never overwrite the new package database or enable every saved unit.
-   The audited full snapshot of 31 December 2026 at 07:30 UTC predates Phase 7B.
-   The Git catalog supplies the newer review, restore and checksum jobs.
-   Check that all offline packages are available before proceeding.
+```sh
+set -eu
+cd /opt/rebuild
+/opt/python/bin/python3.13 -m venv /opt/controller
+/opt/controller/bin/python -m pip install --no-index --find-links=/opt/wheels -r requirements.txt
+/opt/controller/bin/python -c 'import yaml; print(*yaml.safe_load(open("vars/bootstrap.yml"))["recovery_packages"], sep="\n")' > /run/r14s-packages
+apt-get update
+xargs -r apt-get -y --download-only --no-install-recommends install </run/r14s-packages
+```
 
-6. **Prepare a clean Debian 12 VM.** Use a disposable disk and a console.
-   Disconnect external interfaces at the hypervisor. Block outbound traffic
-   and provide packages offline. Keep cron, timers, and package service starts
-   blocked. Take a clean checkpoint. Follow the README with the local inventory.
-   Stop on any failure. Revert the disposable disk before retrying.
+3. Keep the matching APT indexes and archives. Shut down and take a checkpoint.
+   Detach the network adapters. Attach the encrypted extracts read-only.
+   Mount the volume at `/srv/r14s-recovery` as root with mode 0700.
+   Expect `full/` and `mail/` below that directory. Preserve owners and symlinks.
+4. In the replacement console, set the temporary hostname and marker.
+   Run the restore. Stop on failure and revert to the clean checkpoint.
+   Never merge a partial restore with another copy of the mailbox.
 
-7. **Check the restore boundaries before starting anything.** Use `full` for
-   private maps, web content, certificates, and DKIM. Git supplies service files.
-   Keep the new machine ID, boot files, mounts, and network settings.
-   Review home files, login keys, account hashes, and cron entries separately.
-   Never copy all of `/etc` or execute unreviewed backup scripts.
-   Check the five Maildir folders from `mail` and the recompiled Sieve filter.
-   The playbooks stop on additional mailboxes or a nonempty spool. Review other
-   Dovecot state privately. Keep the original extracts for comparison.
-   Check ownership against the saved accounts, including `bluew` at UID and GID
-   1000 and `dmarc` at 1002. Resolve the extra regular account before release.
-   Compare Maildir counts and sizes in `/home/bluew/Mail/Inbox` and its source.
-   The Postfix queue, ban database, monitor history, and timer state are outside
-   the backup. Never replay an old queue without checking for duplicate delivery.
+```sh
+set -eu
+cd /opt/rebuild
+hostnamectl set-hostname r14s-rebuild
+install -m 600 /dev/null /etc/r14s-rebuild
+printf 'offline replacement\n' >/etc/r14s-rebuild
+./recover
+```
 
-8. **Validate access and configuration.** Use an isolated test client with private
-   DNS on a sealed test network only after the offline checks finish. Supply
-   forward and reverse records for the client, its HELO name and the test domains.
-   Verify no default route or upstream DNS exists. In a drill, give `bluew` a temporary
-   SSH public key and a disposable PAM password. Unmask only each service under test.
-   Run `visudo -c`, `sshd -t`, and `sshd -T`. Check the host fingerprint at the
-   console. Start firewalld, then SSH. Test a fresh key login as `bluew` and
-   `sudo -v`. Reject root, password, and keyboard-interactive SSH logins.
-   Check the certificate chains, expiry, matching keys and saved renewal hooks for
-   `r14s.ch`, `mail.r14s.ch`, and `mta-sts.r14s.ch`.
-   Run `nginx -t`, `doveconf -n`, `opendkim -n`, and `postfix check` privately.
-   Confirm the rebuilt hash tables for aliases and virtual addresses.
-   Keep `login_maps.pcre` as text. Review the saved Sieve source before delivery.
-   Compare the signing key to the public selector using the sealed DNS copy.
+The command runs `provision.yml`, `restore.yml` and `verify.yml`.
+It leaves network services masked and the mail accounts locked.
+Compare the restored Maildir with the mail extract. Check the five folders,
+UID lists, mail dates and ownership. Confirm the expected 15 delivery aliases
+and four sender aliases. The primary account is `bluew`, UID and GID 1000.
+Review the old `vmail` account and any local maildrop rules separately.
 
-9. **Test local delivery.** Start rsyslog, nginx, spamd, OpenDKIM, Dovecot, Postfix,
-   then Fail2ban. Check `postfix@-`, the signing and auth sockets, and all four
-   jails for sshd, postfix, postfix-sasl, and dovecot. Check `ss -lntup` and
-   firewall rules. Expect public TCP ports 22, 25, 80, 143, 443, 465, 587, and 993.
-   Query each alias with `postmap -q "$address" hash:/etc/postfix/virtual`.
-   Expect 15 incoming aliases for `bluew`. Query the same addresses with
-   `postmap -q "$address" pcre:/etc/postfix/login_maps.pcre`. Expect exactly four
-   authorized aliases including `balasr@r14s.ch`, plus the primary `bluew@r14s.ch`.
-   Test STARTTLS on 25, 587, and 143 and implicit TLS on 465 and 993.
-   Require AUTH on encrypted submission. Never offer AUTH on port 25.
-   From an untrusted client, check that SMTP accepts the primary and role addresses
-   and refuses unauthenticated relay. End probes with RSET before DATA.
-   On 587 check rejection of an unauthorized sender. On 465 the reviewed policy
-   requires login and uses [Postfix warning mode](https://www.postfix.org/postconf.5.html#warn_if_reject)
-   for an authenticated sender mismatch.
-   Submit a unique message from each allowed alias to the primary address. Read it and older mail over IMAP. Check the queue.
-   **End the rehearsal here.** Record elapsed time and results privately.
-   Keep the VM offline. External delivery and renewal remain untested.
+## Bring the server online
 
-10. **Prepare a real cutover only.** Confirm provider console access, inbound and
-    outbound TCP 25, and control of reverse DNS. Export the current Infomaniak zone
-    and record TTLs. Verify the apex, wildcard, mail, and mta-sts addresses, including
-    any AAAA records. Set the replacement PTR to `mail.r14s.ch`. Preserve MX priority
-    10 for that name. Check SPF, the delegated `mail._domainkey` selector, rejecting
-    DMARC, TLS reporting, DNSSEC, and the MTA-STS policy ID. Replace exposed keys
-    and publish matching public records. Verify HTTPS for the apex and the policy
-    at `https://mta-sts.r14s.ch/.well-known/mta-sts.txt`. Resolve expired certificates
-    before admitting mail. Never connect the rehearsal VM to production.
-    On a separate replacement, restore or reissue complete Certbot lineages
-    including ACME state and validate renewal. Reconcile users, rotate or verify
-    SSH keys, and review the provider firewall, interface names and gateway.
-    Keep lab-only APT restrictions and service masks off the replacement.
+1. Keep the replacement behind a provider firewall. Detach the extracts.
+   Restore the intended hostname and local hosts file. The old hostname was
+   `trashbox`. Remove the temporary marker and the APT download restriction
+   at `/etc/apt/apt.conf.d/99-r14s-lab-offline` on the replacement only.
+   Review the [masked units](../vars/bootstrap.yml). Keep timers and cron
+   stopped until you have reviewed the jobs.
+2. Install the approved SSH public key for `bluew`. Set a new password for
+   mail and sudo at the console. Verify SSH host fingerprints, sudo access,
+   interfaces, routes and firewall zones. Keep console access through cutover.
+   Start firewalld before SSH. Test a fresh key login from a trusted client.
+3. Restore complete Certbot lineages and ACME state or reissue certificates
+   for `r14s.ch`, `mail.r14s.ch` and `mta-sts.r14s.ch`. The restored active
+   certificate files alone cannot renew. Verify service configuration,
+   renewal and reload hooks. Compare the DKIM key with the published
+   `mail._domainkey.r14s.ch` record. Rotate exposed credentials. Coordinate
+   any S3 key replacement with Typ24.
+4. Export the Infomaniak zone and note TTLs. Check TCP 25 in both directions,
+   PTR for `mail.r14s.ch`, MX preference 10, A and AAAA records, SPF, DKIM,
+   DMARC, TLS reporting, MTA-STS and DNSSEC. Check the public IP and hostname
+   expected by the monitoring scripts before enabling them.
+5. Unmask the required units individually. Include `postfix@.service`.
+   Start rsyslog, nginx, spamd, OpenDKIM, Dovecot, Postfix and Fail2ban.
+   Check `postfix@-`, `postqueue -p`, `systemctl --failed` and `ss -lntup`.
+   Repeat the [access and delivery checks](verification.md) on a private
+   network. Enable the verified services for startup.
+6. Stop the old host accepting mail. Reconcile any later messages and its
+   queue before switching. Move the address or change DNS and PTR. Verify
+   both authoritative nameservers and an independent resolver. Test real
+   inbound and outbound delivery with an outside mailbox. Check SPF, DKIM
+   and DMARC results. Verify login, alias submission and IMAP.
+7. Restore backup and heartbeat credentials separately. Verify an actual
+   backup and sample restore before enabling retention. Confirm alerts
+   on a channel independent of this server. Resume scheduled jobs in stages.
 
-11. **Switch one server at a time.** Fence the old server. Reconcile later deliveries.
-    Move the address or update only affected records. Check both Infomaniak servers
-    `ns41.infomaniak.com` and `ns42.infomaniak.com` and a validating resolver.
-    Repeat the access and mail tests externally.
-    Confirm delivery both ways with a controlled outside mailbox and
-    inspect SPF, DKIM, and DMARC results. Update address checks and verify renewal.
-    Restore backup access and Better Stack heartbeats separately. Enable reviewed
-    jobs in stages. The review scripts check the hostname `trashbox` and the
-    previous public IP. Reconcile those checks first. Expect missing report
-    history and possible duplicate notices. Confirm the first real backup
-    and sample restore before enabling retention. Check alerts from an
-    independent channel that still works if this server goes down.
+## Roll back
 
-12. **Roll back on failed checks.** Block new deliveries and outbound mail.
-    Preserve the replacement queue and all accepted mail. If the old host is safe,
-    reconcile both copies before restoring its routing, DNS, and PTR. Allow for
-    cached records. Otherwise keep the failed host isolated and rebuild from a
-    safe checkpoint. Never discard a disk that holds the only copy of new mail.
+Block new deliveries and outbound mail on the replacement. Save its queue
+and any accepted messages. If the old host is safe, reconcile both mailboxes
+before restoring its routing, DNS and PTR. Allow for cached records.
+If the old host is unsafe, keep it isolated and restore a clean checkpoint.
+Never discard the only copy of a message.

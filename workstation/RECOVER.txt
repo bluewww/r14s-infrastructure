@@ -56,8 +56,8 @@ With the chosen source quiet, check the identity and list snapshots.
     test "$actual" = "$(cat "$expected")" || exit 1
     recovery_restic snapshots --host r14s.ch
 
-Use step 3 onwards in recovery.md. Select snapshot IDs from the repository
-you actually opened. The local copy has different IDs. Never mix the two.
+Continue at "Select the backups" in docs/recovery.md in the clone.
+Use snapshot IDs from the repository you opened. The local copy has different IDs. Never mix the two.
 Keep the extracted data and the kit separate from the Git checkout. Do not
 transfer the kit or the live credentials to a rehearsal VM. The heartbeat
 URL files are for a real replacement only. Never ping them during a drill.

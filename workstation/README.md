@@ -3,10 +3,10 @@
 The encrypted archive lets you open the backups after a loss. It does not include
 mail. You also need either the Swiss repository or the local independent copy.
 
-From the workstation run this as bluew in a local terminal.
+Run this as bluew from the repository root in a local terminal.
 
 ```sh
-python3 -IB /home/bluew/projects/local-network/r14s-infrastructure/workstation/recovery.py kit
+python3 -IB workstation/recovery.py kit
 ```
 
 GPG prompts you for a passphrase and handles its validation. Choose a unique one
@@ -68,8 +68,7 @@ if that changes. Never remove the local password while any replica depends on it
 ## Validation
 
 Run `python3 -IB tests/test_workstation.py` from the Git project root. The tests
-use synthetic credentials, real GnuPG and a temporary Git history. The original
-lab checks in `tests/check` remain independent of workstation dependencies.
+use synthetic credentials, real GnuPG and a temporary Git history. Run `./tests/check` separately to check the playbooks and lab scripts.
 A mail snapshot two hours old triggers a warning. If only the pre-hourly Git
 revision is in the kit, synchronization continues with a daily reminder.
 Missing or damaged archives and changed credentials still raise failures.
