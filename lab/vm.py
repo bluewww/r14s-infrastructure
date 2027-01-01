@@ -168,8 +168,10 @@ def console(disk, stage, script, transfer, args, marker, log):
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
     )
+    assert vm.stdout is not None
 
     def send(s):
+        assert vm.stdin is not None
         vm.stdin.write(s.encode() + b"\n")
         vm.stdin.flush()
 

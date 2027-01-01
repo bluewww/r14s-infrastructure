@@ -49,8 +49,10 @@ with path.open("xb") as log:
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
     )
+    assert vm.stdout is not None
 
     def send(cmd):
+        assert vm.stdin is not None
         vm.stdin.write(cmd.encode() + b"\n")
         vm.stdin.flush()
 

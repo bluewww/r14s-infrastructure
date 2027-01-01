@@ -98,6 +98,7 @@ def disconnect(before):
     command = ssh("rehearse.py child")
     ready = HERE / "waiting"
     with subprocess.Popen(command, stdin=subprocess.PIPE) as client:
+        assert client.stdin is not None
         try:
             client.stdin.write((HERE / "password").read_bytes())
             client.stdin.flush()

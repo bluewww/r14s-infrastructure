@@ -232,6 +232,7 @@ def checkpoint(token):
     with subprocess.Popen(
         session(CONFIRM, token), stdin=subprocess.PIPE, stdout=subprocess.PIPE
     ) as peer:
+        assert peer.stdin is not None and peer.stdout is not None
         try:
             require(
                 select.select([peer.stdout], [], [], 20)[0]
@@ -267,6 +268,7 @@ def launch(command: str, token: str, undo: bool):
     confirmed = False
     pending = b""
     with subprocess.Popen(args, stdout=subprocess.PIPE) as remote:
+        assert remote.stdout is not None
         while block := os.read(remote.stdout.fileno(), 8192):
             sys.stdout.buffer.write(block)
             sys.stdout.buffer.flush()

@@ -15,32 +15,6 @@
         "lineCount": 3
       }
     ],
-    "lab/base/run-stage": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 8,
-        "endColumn": 22,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 8,
-        "endColumn": 22,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 33,
-        "endColumn": 44,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 27,
-        "endColumn": 43,
-        "lineCount": 1
-      }
-    ],
     "lab/client.py": [
       {
         "rule": "invalid-assignment",
@@ -73,18 +47,6 @@
         "startColumn": 5,
         "endColumn": 14,
         "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 12,
-        "endColumn": 30,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 12,
-        "endColumn": 30,
-        "lineCount": 1
       }
     ],
     "lab/sources.py": [
@@ -92,32 +54,6 @@
         "rule": "invalid-assignment",
         "startColumn": 20,
         "endColumn": 45,
-        "lineCount": 1
-      }
-    ],
-    "lab/vm.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 8,
-        "endColumn": 22,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 8,
-        "endColumn": 22,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 33,
-        "endColumn": 44,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 27,
-        "endColumn": 43,
         "lineCount": 1
       }
     ],
@@ -137,14 +73,6 @@
         "lineCount": 1
       }
     ],
-    "tools/observe.py": [
-      {
-        "rule": "not-iterable",
-        "startColumn": 20,
-        "endColumn": 31,
-        "lineCount": 1
-      }
-    ],
     "tools/transport.py": [
       {
         "rule": "invalid-argument-type",
@@ -155,42 +83,6 @@
       {
         "rule": "invalid-argument-type",
         "startColumn": 42,
-        "endColumn": 51,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 30,
-        "endColumn": 43,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 20,
-        "endColumn": 40,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 12,
-        "endColumn": 28,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 12,
-        "endColumn": 28,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 16,
-        "endColumn": 32,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 31,
         "endColumn": 51,
         "lineCount": 1
       }

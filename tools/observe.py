@@ -187,6 +187,7 @@ def production():
     rows = []
     base = AUDITED
     with subprocess.Popen(ssh, stdout=subprocess.PIPE) as proc:
+        assert proc.stdout is not None
         for line in proc.stdout:
             if line.strip() == b"SUDO":
                 print("sudo password on r14s.ch", file=sys.stderr, flush=True)
