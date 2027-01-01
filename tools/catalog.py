@@ -55,7 +55,7 @@ def generated():
 
 
 def render(entries, original):
-    entries = entries.copy()
+    entries = {name: meta.copy() for name, meta in entries.items()}
     base, worker = (FILES / name[1:] for name in (BASE, WORKER))
     # Hash the checker with just its embedded manifest digest zeroed.
     pattern = rb'(?m)^MANIFEST_SHA = "[0-9a-f]{64}"$'

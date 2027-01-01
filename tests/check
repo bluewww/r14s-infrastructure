@@ -11,6 +11,7 @@ python3 -IB tests/test_recovery.py
 python3 -IB tests/test_review.py
 python3 -IB tests/test_sources.py
 python3 -IB tests/test_observe.py
+python3 -IB tests/test_upgrade.py
 python3 -IB tests/test_lab.py
 for play in playbooks/*.yml; do
     "$runner" --syntax-check "$play"
