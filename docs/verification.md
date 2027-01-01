@@ -3,6 +3,11 @@
 ## Check the repository
 
 Run these commands as an ordinary user from the repository root.
+Run `./infra doctor` to check for missing tools, local release history and
+mismatched package versions. It reports all setup issues it finds and exits
+with status 1 if a required check fails. It never installs packages or fetches
+Git objects. Missing `qemu-img` skips the optional disk tests.
+
 Install Python 3.13, Git, GnuPG and ShellCheck. The workstation tests use
 GnuPG and Git with a temporary keyring and synthetic credentials.
 
@@ -14,15 +19,15 @@ uv pip install --offline --python .venv/bin/python -r requirements.txt -r requir
 
 The install uses cached wheels. Recovery uses only `requirements.txt`.
 Run `./infra lint` for Ruff, Python import checks, ty and ShellCheck.
-These check local edits without rewriting managed files. Fix all reported
-diagnostics before committing.
+Both commands show failure details by default. Run `./infra lint --verbose`
+or `./infra check --verbose` to see output from successful steps too.
+Neither command rewrites managed files. Fix all reported diagnostics before committing.
 
 The check discovers `tests/test_*.py` and includes workstation recovery.
 It runs on uncommitted edits without contacting the VPS or opening backups.
 The preview stages the [catalog](../catalog.json) twice and checks for
 changes on the second run. The tests reject remote inventories, active
 network interfaces, altered snapshots, linked disks and partial Maildirs.
-Install `qemu-img` to include the disk tests.
 
 [GitHub Actions](../.github/workflows/check.yml) runs the same command on
 pushes and pull requests. The hosted runner fetches Git history and installs
