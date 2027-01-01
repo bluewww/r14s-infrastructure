@@ -1,0 +1,162 @@
+"""Exercise one update path per temporary boot of the restored VM."""
+
+import os
+import runpy
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path("/run/drill")
+sys.path.insert(0, str(HERE))
+import transaction as tx
+from candidate import FILES
+
+
+def say(message):
+    print("RESULT " + message, flush=True)
+
+
+def installed(expected):
+    tx.need(tx.current() == expected, "Installed bytes differ")
+    worker = runpy.run_path("/usr/local/lib/r14s-7b.py")
+    worker["load_pins"]()
+    for path, pin in worker["PINS"].items():
+        tx.need(
+            worker["matches"](Path(path), pin),
+            "Unexpected configuration drift at " + path,
+        )
+    tx.need(worker["alias_check"](), "Alias check failed")
+    report = runpy.run_path("/usr/local/lib/r14s-health.py")
+    tx.need(
+        list(report["events"]("host postfix/smtp[1]: fatal: test"))
+        == ["postfix_fatal"],
+        "Report parser failed",
+    )
+
+
+def delivery():
+    subprocess.run([sys.executable, "-IB", "checks.py"], timeout=330, check=True)
+
+
+def candidate():
+    tx.need(tx.armed(), "Rollback was not armed")
+    installed(FILES)
+
+
+class Rejected(Exception):
+    pass
+
+
+def reject():
+    candidate()
+    raise Rejected()
+
+
+def wait_for_disconnect():
+    candidate()
+    (HERE / "waiting").touch()
+    if not os.read(0, 1):
+        os._exit(1)
+    raise RuntimeError("Unexpected client input")
+
+
+def disconnect(before):
+    command = [
+        "ip",
+        "netns",
+        "exec",
+        "peer",
+        "ssh",
+        "-T",
+        "-F",
+        "/dev/null",
+        "-i",
+        str(HERE / "id"),
+        "-oBatchMode=yes",
+        "-oIdentitiesOnly=yes",
+        "-oStrictHostKeyChecking=yes",
+        "-oUserKnownHostsFile=/run/drill/known",
+        "-oGlobalKnownHostsFile=/dev/null",
+        "-oUpdateHostKeys=no",
+        "bluew@192.0.2.1",
+        "sudo -k -S -p '' /usr/bin/python3 -IB /run/drill/rehearse.py child",
+    ]
+    ready = HERE / "waiting"
+    with subprocess.Popen(command, stdin=subprocess.PIPE) as client:
+        try:
+            client.stdin.write((HERE / "password").read_bytes())
+            client.stdin.flush()
+            end = time.monotonic() + 20
+            while not ready.exists() and time.monotonic() < end:
+                tx.need(client.poll() is None, "Remote deployment exited early")
+                time.sleep(0.1)
+            tx.need(ready.exists() and tx.armed(), "No pending SSH deployment")
+            unit = tx.receipt()["timer"]
+            tx.need(tx.current() == FILES, "No change before disconnect")
+        finally:
+            client.kill()
+    end = time.monotonic() + 30
+    while tx.armed() and time.monotonic() < end:
+        time.sleep(0.25)
+    tx.need(not tx.armed() and tx.current() == before, "Watchdog did not restore files")
+    journal = subprocess.check_output(["journalctl", "-b", "--no-pager", "-u", unit + ".service", "-o", "cat"])
+    tx.need(journal.strip(), "No watchdog service log")
+    say("Dropped the SSH connection. Independent systemd timer restored the originals.")
+
+
+def run(case):
+    tx.guard()
+    before = {p: Path("/opt/rebuild/files" + p).read_bytes() for p in tx.FILES}
+    tx.need(before != FILES, "A real file change is required")
+    installed(before)
+    if case == "child":
+        tx.deploy(before, FILES, wait_for_disconnect, seconds=12)
+        raise RuntimeError("Expected interruption")
+    if case == "deploy":
+
+        def verify():
+            candidate()
+            delivery()
+
+        tx.need(tx.deploy(before, FILES, verify), "No update applied")
+        stamps = [Path(p).stat().st_ino for p in tx.FILES]
+        tx.need(not tx.deploy(before, FILES, reject), "Retry repeated update")
+        tx.need(
+            stamps == [Path(p).stat().st_ino for p in tx.FILES], "Retry rewrote files"
+        )
+        installed(FILES)
+        say("Live update passed. Repeating it changed no files.")
+    else:
+        if case == "rollback":
+            tx.need(tx.deploy(before, FILES, candidate), "No update applied")
+            tx.need(tx.rollback() and not tx.rollback(), "Manual rollback failed")
+            say("Manual rollback restored the originals. Second rollback did nothing.")
+        elif case == "failure":
+            try:
+                tx.deploy(before, FILES, reject)
+            except Rejected:
+                say("Rejected the installed update during verification.")
+            else:
+                raise RuntimeError("Failed verification was accepted")
+        elif case == "disconnect":
+            disconnect(before)
+        else:
+            raise ValueError("Unknown rehearsal")
+        installed(before)
+        say("Original bytes, ownership, modes, aliases and checksums verified.")
+        delivery()
+    tx.need(not tx.armed(), "Rollback still armed")
+
+
+if __name__ == "__main__":
+    try:
+        run(sys.argv[1])
+    except Exception as exc:
+        import traceback
+
+        frame = traceback.extract_tb(exc.__traceback__)[-1]
+        say(
+            f"Rehearsal failed in {Path(frame.filename).name} line {frame.lineno} {type(exc).__name__}"
+        )
+        raise

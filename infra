@@ -1,0 +1,33 @@
+#!/usr/bin/python3 -IB
+"""Review committed changes and test a deployment in the offline lab."""
+
+import argparse
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+from tools import observe
+
+
+def main(args):
+    if args and args[0] in ("status", "diff"):
+        return observe.main(args)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    commands = parser.add_subparsers(required=True, dest="action")
+    commands.add_parser("status", help="list managed changes between commits")
+    commands.add_parser("diff", help="show managed changes between commits")
+    commands.add_parser("prepare", help="refresh local checksums before committing")
+    test = commands.add_parser("test", help="deploy and roll back in disposable VMs")
+    test.add_argument("--base", default=observe.AUDITED, help="trusted starting commit")
+    opts = parser.parse_args(args)
+    if opts.action == "prepare":
+        cmd = [sys.executable, "-IB", "tools/catalog.py", "--refresh"]
+    else:
+        cmd = ["./lab/drill", "--upgrade-from", opts.base]
+    return subprocess.call(cmd, cwd=ROOT)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

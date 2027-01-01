@@ -13,16 +13,17 @@ sys.path.insert(0, str(HERE.parent))
 from lab import sources, vm
 
 
-def provision(disk):
+def provision(disk, revision):
     media = disk.with_name("checkout.tar")
     subprocess.run(
         [
             "git",
+            "--no-replace-objects",
             "archive",
             "--format=tar",
             "-o",
             str(media),
-            "HEAD",
+            revision,
             "--",
             "ansible.cfg",
             "catalog.json",
@@ -83,12 +84,16 @@ def restore(disk):
         return info
 
 
-def test(disk, info):
+def test(disk, info, candidate):
     files = {
         name: (HERE / name).read_text()
         for name in ("compare.py", "client.py", "checks.py", "dns.py")
     }
     files["compare.py"] = "EXPECTED_MAIL=" + repr(info) + "\n" + files["compare.py"]
+    if candidate:
+        for name in ("transaction.py", "rehearse.py"):
+            files[name] = (HERE / name).read_text()
+        files["candidate.py"] = "FILES = " + repr(candidate)
     for name, source in files.items():
         compile(source, name, "exec")
     install = "\n".join(
@@ -99,15 +104,26 @@ def test(disk, info):
     vm.image("check", disk)
     disk.chmod(0o400)
     pin = vm.digest(disk)
+    vm.need(script.count("INSERT_CHECK") == 1, "Missing guest test command")
+    cases = (
+        ("deploy", "rollback", "failure", "disconnect") if candidate else ("delivery",)
+    )
     try:
-        vm.run(disk, "delivery", script.encode(), temporary=True)
+        for case in cases:
+            command = "rehearse.py " + case if candidate else "checks.py"
+            trial = script.replace("INSERT_CHECK", command)
+            vm.run(disk, case, trial.encode(), temporary=True)
     finally:
         vm.need(vm.digest(disk) == pin, "Restored disk changed during testing")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--upgrade-from", metavar="COMMIT", help="rehearse a reporting update to HEAD"
+    )
+    group.add_argument(
         "--provision-only",
         action="store_true",
         help="stop before opening the local replica",
@@ -117,10 +133,20 @@ def main():
         not subprocess.check_output(["git", "status", "--porcelain"], cwd=HERE.parent),
         "Commit your changes before testing the checkout",
     )
+    revision = "HEAD"
+    candidate = None
+    if args.upgrade_from is not None:
+        from lab import upgrade
+        from tools import observe
+
+        revision = observe.revision(args.upgrade_from)
+        target = observe.revision("HEAD")
+        print(f"Testing {revision[:12]} to {target[:12]}", flush=True)
+        candidate = upgrade.plan(revision, target)
     with vm.guest() as disk:
-        provision(disk)
+        provision(disk, revision)
         if not args.provision_only:
-            test(disk, restore(disk))
+            test(disk, restore(disk), candidate)
     print("Drill passed. Temporary disks removed.")
 
 
@@ -132,6 +158,6 @@ if __name__ == "__main__":
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
         sys.exit(
             str(exc)
-            if type(exc) == RuntimeError
+            if type(exc) in (RuntimeError, ValueError)
             else "Drill failed: " + type(exc).__name__
         )

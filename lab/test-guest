@@ -115,7 +115,7 @@ for who in postfix opendkim debian-spamd; do
     runuser -u "$who" -- test -r /etc/resolv.conf
 done
 isolated
-python3 -IB checks.py
+python3 -IB INSERT_CHECK
 for service in firewalld ssh rsyslog nginx spamd opendkim dovecot postfix@- fail2ban; do
     systemctl is-active --quiet "$service.service"
 done
