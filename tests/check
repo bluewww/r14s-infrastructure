@@ -24,6 +24,6 @@ expect_refusal() {
 expect_refusal 'Remote execution is disabled' -i 'localhost,other.invalid,' playbooks/preview.yml
 expect_refusal 'Remote execution is disabled' -e ansible_host=other.invalid playbooks/preview.yml
 for name in provision restore verify; do
-    expect_refusal 'Requires the disposable guest console' --check "playbooks/$name.yml"
+    expect_refusal 'Requires the offline guest console' --check "playbooks/$name.yml"
 done
 echo 'Refused both inventory overrides and all three guest plays on this workstation.'

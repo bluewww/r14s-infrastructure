@@ -1,4 +1,4 @@
-"""Local Debian 12 recovery. The only writable real target is the offline lab."""
+"""Restore a stopped Debian 12 guest from its local console."""
 
 import grp
 import json
@@ -19,7 +19,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from catalog import BASE, FILES, digest, require, reviewed
 
-LAB = Path("/etc/r14s-recovery-lab")
+TARGETS = {
+    "r14s-lab": (Path("/etc/r14s-recovery-lab"), "disposable offline guest"),
+    "r14s-rebuild": (Path("/etc/r14s-rebuild"), "offline replacement"),
+}
 EXTRACTS = Path("/srv/r14s-recovery")
 BOX = "/home/bluew/Mail"
 LE = "/etc/letsencrypt"
@@ -44,8 +47,10 @@ def command(*args):
 
 
 def guard():
-    require(os.geteuid() == 0, "Requires the disposable guest console as root")
-    require(socket.gethostname() == "r14s-lab", "Wrong host")
+    require(os.geteuid() == 0, "Requires the offline guest console as root")
+    hostname = socket.gethostname()
+    require(hostname in TARGETS, "Wrong host")
+    marker, text = TARGETS[hostname]
     require(
         platform.freedesktop_os_release().get("VERSION_ID") == "12"
         and platform.freedesktop_os_release()["ID"] == "debian"
@@ -53,12 +58,12 @@ def guard():
         "Expected Debian 12 amd64",
     )
     require(
-        LAB.resolve() == LAB
-        and LAB.is_file()
-        and LAB.stat().st_uid == 0
-        and stat.S_IMODE(LAB.stat().st_mode) == 0o600
-        and LAB.read_text() == "disposable offline guest\n",
-        "Missing lab marker",
+        marker.resolve() == marker
+        and marker.is_file()
+        and marker.stat().st_uid == 0
+        and stat.S_IMODE(marker.stat().st_mode) == 0o600
+        and marker.read_text() == text + "\n",
+        "Missing offline recovery marker",
     )
     require(
         command("systemd-detect-virt", "--vm").strip() in (b"kvm", b"qemu"),
