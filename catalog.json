@@ -115,22 +115,6 @@
     "mode": "0644",
     "sha256": "40a9dc09f8c75ef6a32602b62c195d53d91ef38aaef59e225fb78bf7656e1dd6"
   },
-  "/etc/systemd/system/bluew-disk-check.service": {
-    "mode": "0644",
-    "sha256": "269b08cc4c355c8bf43c3869e05eaeda924c014096085e05cab85eb90086a7dd"
-  },
-  "/etc/systemd/system/bluew-disk-check.service.d/60-r14s.conf": {
-    "mode": "0644",
-    "sha256": "f056a1749eb666fb7523e0f66cb01c43ac90ac75cad84b21c37115ba645662ad"
-  },
-  "/etc/systemd/system/bluew-disk-check.service.d/90-unprivileged.conf": {
-    "mode": "0644",
-    "sha256": "959dfd0b3c7973a336675c83f46dd06b8b7ceffce3045a070eff6268efc0ba90"
-  },
-  "/etc/systemd/system/bluew-disk-check.timer": {
-    "mode": "0644",
-    "sha256": "5a3ee9e15c715b73ba2d617b4fa21481e1783804995472955f15d4dc637bf45e"
-  },
   "/etc/systemd/system/nginx.service.d/60-r14s.conf": {
     "mode": "0644",
     "sha256": "2a5c06aeee9bad080c833fc26c5d702a1f02b383e33640cdc807cd1bb7e031b9"
@@ -197,7 +181,7 @@
   },
   "/etc/systemd/system/r14s-monitor-host.service": {
     "mode": "0644",
-    "sha256": "8cc9ebb040273d2bb8584a4b7bb623c7748fb0763f38203a13092ad632671ac0"
+    "sha256": "903f74ed553602b21f1f187d7365809c623a793784d9587e91b543376541418f"
   },
   "/etc/systemd/system/r14s-monitor-host.timer": {
     "mode": "0644",
@@ -239,13 +223,9 @@
     "mode": "0644",
     "sha256": "05ffd266fd88bbfbc55189ca9e35035d2709c3a2ce6e1d227c95fb7c60e02d42"
   },
-  "/usr/local/bin/bluew-disk-alert.sh": {
-    "mode": "0755",
-    "sha256": "0184c527bba35da95468299c1fd044083b4a98eea7ec20e5141195ffc16426d4"
-  },
   "/usr/local/lib/r14s-7b-baseline.json": {
     "mode": "0644",
-    "sha256": "c7bb5ec61b8aeddf282387ddc48cd8ee4eaff6f63c718594e6859768633ae2f6"
+    "sha256": "546a921819c95c8ca7193a00c15943b74f21af74b1dfca3936e05179e60a1a3f"
   },
   "/usr/local/lib/r14s-7b-network.py": {
     "mode": "0644",
@@ -257,7 +237,7 @@
   },
   "/usr/local/lib/r14s-7b.py": {
     "mode": "0644",
-    "sha256": "010aeea3d315e1c67ebd0eddd2b919d078c8ca6fea861aaf24b466384eeb65ac"
+    "sha256": "b7fbd6545b918d9281c9ac446937685481b918bc158bffcaa19842904c5ba1a6"
   },
   "/usr/local/lib/r14s-health.py": {
     "mode": "0644",
@@ -269,7 +249,7 @@
   },
   "/usr/local/lib/r14s-monitor/check.py": {
     "mode": "0644",
-    "sha256": "046762379a5b5c67ac816aa099ef57474c061e267b7bef1aa9a34bd2edc74256"
+    "sha256": "8f958203ebc49f9c2b2921693827ae340dc532961b05e3a58add10cabf5f86ac"
   },
   "/usr/local/sbin/r14s-backup": {
     "mode": "0700",

@@ -1,6 +1,0 @@
-[Unit]
-Description=Check disk space and alert if full
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/bluew-disk-alert.sh

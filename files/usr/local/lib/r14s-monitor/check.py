@@ -159,10 +159,49 @@ def check_queue():
     )
 
 
-def filesystem():
+def notify_disk(level, disk, inodes, available):
+    path = Path(os.environ["STATE_DIRECTORY"]) / "disk"
+    try:
+        previous = path.read_text().strip()
+    except FileNotFoundError:
+        previous = "healthy"
+    require(previous in ("healthy", "warning", "critical"))
+    # Send once per incident, escalate once, then wait for both to recover.
+    if level == previous or (previous == "critical" and level == "warning"):
+        return
+
+    title = "recovered" if level == "healthy" else level
+    recipient = "bluew@r14s.ch"
+    message = (
+        f"From: {recipient}\nTo: {recipient}\n"
+        f"Subject: r14s.ch disk {title}\n\n"
+        f"Disk used: {disk}% on /\n"
+        f"Available: {available} MiB\n"
+        f"Inodes used: {inodes}%\n"
+    )
+    pending = path.with_suffix(".new")
+    pending.write_text(level + "\n")
+    subprocess.run(
+        ["/usr/sbin/sendmail", "-i", "-f", recipient, recipient],
+        input=message.encode("ascii"),
+        capture_output=True,
+        timeout=12,
+        check=True,
+    )
+    pending.replace(path)
+
+
+def filesystem(notify=False):
     s = os.statvfs("/")
-    require(s.f_bavail > 0.15 * (s.f_blocks - s.f_bfree + s.f_bavail))
-    require(s.f_files == 0 or s.f_favail > 0.15 * s.f_files)
+    used = s.f_blocks - s.f_bfree
+    require(used + s.f_bavail > 0)
+    disk = 100 * used // (used + s.f_bavail)
+    inodes = 100 * (s.f_files - s.f_favail) // s.f_files if s.f_files else 0
+    high = max(disk, inodes)
+    level = "critical" if high >= 90 else "warning" if high >= 85 else "healthy"
+    if notify:
+        notify_disk(level, disk, inodes, s.f_bavail * s.f_frsize // 1048576)
+    require(level == "healthy")
 
 
 def check_units(names):
@@ -205,6 +244,8 @@ def failed_units():
     )
     for line in lines.splitlines():
         unit = line.split()[0]
+        if unit == "r14s-restore-check.service":
+            continue
         if not unit.startswith(("r14s-monitor-", "r14s-backup@", "rsnapshot@")):
             raise ValueError("failed unit")
 
@@ -271,20 +312,11 @@ def maintenance():
     status = json.loads(Path("/var/lib/r14s-health/status.json").read_text())
     fresh(status["stamp"], 30)
     require(not status["partial"] and not status["upgrade_errors"])
-    for unit, limit in (
-        ("certbot.service", 36),
-        ("logrotate.service", 48),
-        ("apt-daily-upgrade.service", 48),
-        ("spamassassin-maintenance.service", 48),
-        ("etckeeper.service", 48),
-    ):
-        fresh(journal_time(unit), limit)
 
 
-def host():
+def host(notify):
     services = [s + ".service" for s in SERVICES]
     timers = [s + ".timer" for s in UPDATES] + [
-        "bluew-disk-check.timer",
         "r14s-mailreports.timer",
         "logrotate.timer",
         "spamassassin-maintenance.timer",
@@ -294,7 +326,7 @@ def host():
     checks = [(s, lambda s=s: running(units[s])) for s in services + timers]
     checks += [
         ("mta-sts", sts),
-        ("disk-or-inodes", filesystem),
+        ("disk-or-inodes", lambda: filesystem(notify)),
         ("mail-queue", check_queue),
         (
             "clock",
@@ -371,7 +403,20 @@ def backups():
             (prefix + "-" + job, lambda p=prefix, j=job, h=hours: evaluate(p, j, h))
             for prefix, job, hours in jobs
         ]
-        + [("report-overdue", report_runs), ("maintenance", maintenance)]
+        + [("report-overdue", report_runs), ("maintenance-health", maintenance)]
+        + [
+            (
+                "maintenance-" + service,
+                lambda s=service, h=limit: fresh(journal_time(s + ".service"), h),
+            )
+            for service, limit in (
+                ("certbot", 36),
+                ("logrotate", 48),
+                ("apt-daily-upgrade", 48),
+                ("spamassassin-maintenance", 48),
+                ("etckeeper", 48),
+            )
+        ]
     )
 
 
@@ -391,7 +436,14 @@ def send(path):
 def assurance(job):
     host_job = job == "host"
     name = "r14s-review" if host_job else "r14s-restore-check"
-    running(check_units([name + ".timer"])[name + ".timer"])
+    names = [name + ".timer"]
+    if not host_job:
+        names.append(name + ".service")
+    units = check_units(names)
+    running(units[name + ".timer"])
+    if not host_job:
+        props = units[name + ".service"]
+        require(props["ActiveState"] != "failed" and props["Result"] == "success")
     data = json.loads((Path("/var/lib") / name / "status.json").read_text())
     fresh(data["stamp"], 30 if host_job else 2)
     require(data["ok"] is True)
@@ -407,10 +459,17 @@ def main(args):
         print("External SMTP/IMAP/HTTPS:", ", ".join(errors) or "OK")
         return int(bool(errors))
     job, mode = args
-    require(mode in ("test", "send"))
+    require(job in ("host", "backup") and mode in ("test", "send"))
     try:
-        errors = {"host": host, "backup": backups}[job]()
-        errors += collect([("daily-review" if job == "host" else "restore-check", lambda: assurance(job))])
+        errors = host(mode == "send") if job == "host" else backups()
+        errors += collect(
+            [
+                (
+                    "daily-review" if job == "host" else "restore-check",
+                    lambda: assurance(job),
+                )
+            ]
+        )
     except ProbeError as exc:
         errors = [f"systemctl-show-{exc}"]
     except CHECK_ERRORS:

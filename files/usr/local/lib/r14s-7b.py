@@ -261,7 +261,7 @@ def dkim():
 
 ZONE = "/etc/firewalld/zones/public.xml"
 WORKER = "/usr/local/lib/r14s-7b.py"
-MANIFEST_SHA = "c7bb5ec61b8aeddf282387ddc48cd8ee4eaff6f63c718594e6859768633ae2f6"
+MANIFEST_SHA = "546a921819c95c8ca7193a00c15943b74f21af74b1dfca3936e05179e60a1a3f"
 MODES = {}
 
 
@@ -345,7 +345,6 @@ def baseline():
         "r14s-monitor-host",
         "r14s-monitor-backup",
         "r14s-mailreports",
-        "bluew-disk-check",
         "rsnapshot-daily",
         "rsnapshot-weekly",
         "certbot",
@@ -379,7 +378,6 @@ def baseline():
         "r14s-kernel-check",
         "r14s-mailreports",
         "r14s-mailreports-scan",
-        "bluew-disk-check",
         "r14s-backup@mail",
         "r14s-backup@full",
         "r14s-backup@check",
