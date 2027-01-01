@@ -14,9 +14,7 @@ uv pip install --offline --python .venv/bin/python -r requirements.txt -r requir
 
 The install uses cached wheels. Recovery uses only `requirements.txt`.
 Run `./infra lint` for Ruff, ty and ShellCheck alone. These check local edits
-without rewriting managed files. The ty baseline records existing diagnostics,
-including the pinned rollback helper. Fix new findings before committing.
-Run the ty command in [tests/check](../tests/check) without `--baseline` to see all findings.
+without rewriting managed files. Fix all reported diagnostics before committing.
 
 The check discovers `tests/test_*.py` and includes workstation recovery.
 It runs on uncommitted edits without contacting the VPS or opening backups.
