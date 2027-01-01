@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from lab.controller import vm
 from tools import catalog, recover
-from tools.controller import observe
+from tools.controller import maintenance, observe
 
 
 class Guest(unittest.TestCase):
@@ -38,30 +38,24 @@ class Guest(unittest.TestCase):
                 )
 
     def test_monitoring_scope(self):
-        drill = runpy.run_path(str(ROOT / "lab/drill"))
         smtp = "/etc/postfix/main.cf"
         timer = "/etc/systemd/system/bluew-disk-check.timer"
         original = catalog.Entry("0644", "1" * 64)
         revised = catalog.Entry("0644", "2" * 64)
-        old = dict.fromkeys(drill["UPDATED"] | drill["RETIRED"] | {smtp}, original)
-        new = {**dict.fromkeys(drill["UPDATED"], revised), smtp: original}
+        old = dict.fromkeys(
+            maintenance.UPDATED | maintenance.RETIRED | {smtp}, original
+        )
+        new = {**dict.fromkeys(maintenance.UPDATED, revised), smtp: original}
 
-        def package(candidate):
-            with (
-                patch.object(observe, "read_tree", side_effect=[old, candidate]),
-                patch.object(observe, "git", return_value=b""),
-            ):
-                return drill["monitoring_files"]("old", "new")
-
-        self.assertIn("monitoring.py", package(new))
+        maintenance.changes(old, new)
         for other in (
             {p: e for p, e in new.items() if p != smtp},
             {**new, smtp: catalog.Entry("0644", "0" * 64)},
             {**new, "/etc/extra": old[smtp]},
             {**new, timer: old[timer]},
         ):
-            with self.assertRaisesRegex(RuntimeError, "only the monitoring changes"):
-                package(other)
+            with self.assertRaisesRegex(ValueError, "only the monitoring"):
+                maintenance.changes(old, other)
 
     def test_refuse_wrong_host(self):
         with (

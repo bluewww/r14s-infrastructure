@@ -12,7 +12,7 @@ trap 'out "Stopped in $stage at line $LINENO"' ERR
 [[ -z $(ip route show default) && -z $(ip -6 route show default) && -z $(ss -H -lutn) ]]
 systemctl is-system-running --wait >/dev/null
 cd /opt/rebuild
-if [[ -f /var/lib/r14s-deploy/monitoring.py && -f /etc/systemd/system/bluew-disk-check.timer ]]; then
+if [[ -f /var/lib/r14s-deploy/phase9e.py && -f /etc/systemd/system/bluew-disk-check.timer ]]; then
     systemctl is-active --quiet bluew-disk-check.timer
     systemctl is-enabled --quiet bluew-disk-check.timer
     out "Boot recovery restored the enabled disk timer. Pausing it for the offline guard."

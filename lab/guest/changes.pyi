@@ -1,1 +1,3 @@
-CHANGES: dict[str, tuple[str, int, bytes | None]]
+from typing import Any
+
+DATA: dict[str, Any]

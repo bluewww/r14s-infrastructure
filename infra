@@ -29,15 +29,15 @@ def main(args):
             "--verbose", action="store_true", help="show output from successful checks"
         )
     commands.add_parser(
-        "release-check", help="check the committed reporting package offline"
+        "release-check", help="check the committed deployment package offline"
     )
     commands.add_parser("prepare", help="refresh local checksums before committing")
     test = commands.add_parser("test", help="deploy and roll back in disposable VMs")
     test.add_argument("--base", help="trusted starting commit")
     for name, description in (
-        ("deploy", "install the reviewed reporting change on r14s.ch"),
+        ("deploy", "install the reviewed release on r14s.ch"),
         ("verify", "test local mail and rollback readiness on the confirmed release"),
-        ("rollback", "restore the saved report files on r14s.ch"),
+        ("rollback", "restore the saved release files on r14s.ch"),
     ):
         command = commands.add_parser(name, help=description, allow_abbrev=False)
         command.add_argument("--production", action="store_true", required=True)
@@ -53,10 +53,13 @@ def main(args):
 
         return doctor.main()
     if opts.action == "release-check":
-        from tools.controller import deploy
+        from tools.controller import deploy, maintenance
 
         try:
-            deploy.check()
+            if maintenance.enabled():
+                maintenance.check()
+            else:
+                deploy.check()
         except (ValueError, RuntimeError) as exc:
             sys.exit(str(exc))
         except (OSError, subprocess.SubprocessError):
@@ -65,10 +68,11 @@ def main(args):
             )
         return 0
     if opts.action in ("deploy", "verify", "rollback"):
-        from tools.controller import deploy
+        from tools.controller import deploy, maintenance
 
         try:
-            deploy.main(opts.action, getattr(opts, "client_test", False))
+            controller = maintenance if maintenance.enabled() else deploy
+            controller.main(opts.action, getattr(opts, "client_test", False))
         except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
             sys.exit(
                 str(exc)
