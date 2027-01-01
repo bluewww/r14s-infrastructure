@@ -83,9 +83,37 @@ def manifest(files):
     return "".join(f"{r.sha(files[name])}  {name}\n" for name in sorted(files)).encode()
 
 
+def input_digest(files):
+    """Ignore tracking refs that point into the archived local history."""
+    refs = files["git-refs"].splitlines(keepends=True)
+    local = []
+    tracking = {}
+    for line in refs:
+        oid, name = line.split(b" ", 1)
+        if name.startswith(b"refs/remotes/"):
+            tracking[line] = oid
+        else:
+            local.append(b"^" + oid)
+    if not tracking:
+        return r.sha(manifest(files))
+
+    # Use the captured object IDs so a concurrent push cannot change this view.
+    revisions = b"\n".join([*tracking.values(), *local]) + b"\n"
+    unique = set(git("rev-list", "--stdin", data=revisions).splitlines())
+    stable = b"".join(
+        line for line in refs if line not in tracking or tracking[line] in unique
+    )
+    return r.sha(manifest({**files, "git-refs": stable}))
+
+
 def pack(files):
     bundle = git("bundle", "create", "-", "--all")
     git("bundle", "verify", "-", data=bundle)
+    r.need(
+        set(git("bundle", "list-heads", "-", data=bundle).splitlines())
+        == set(files["git-refs"].splitlines()),
+        "Git refs changed during bundle creation. Retry.",
+    )
     payload = dict(files, **{"infrastructure.bundle": bundle})
     payload["SHA256SUMS"] = manifest(payload)
     stream = io.BytesIO()
@@ -159,7 +187,11 @@ def check_kit():
         "Encrypted kit missing or damaged.",
     )
     files = sources()
-    if r.sha(manifest(files)) != record["inputs"]:
+    # Older kits recorded the exact refs, including all tracking refs.
+    if (
+        record["inputs"] != r.sha(manifest(files))
+        and record["inputs"] != input_digest(files)
+    ):
         # A postponed refresh only applies if all credentials and other inputs still match.
         previous = "aed08179fe168321c070251095b2c575e847f100"
         current = git("rev-parse", "HEAD").decode().strip()
@@ -177,6 +209,7 @@ def check_kit():
 
 
 def save_kit(files):
+    inputs = input_digest(files)
     raw = pack(files)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     path = r.DATA / f"r14s-{stamp}.tar.gpg"
@@ -186,12 +219,12 @@ def save_kit(files):
         crypt(encrypted, decrypt=True) == raw,
         "Decryption did not reproduce the kit.",
     )
-    r.need(sources() == files, "Inputs changed during encryption. Retry.")
+    r.need(input_digest(sources()) == inputs, "Inputs changed during encryption. Retry.")
     r.publish(path, encrypted)
     r.need(r.private(path) == encrypted, "Encrypted archive read-back failed.")
     record = {
         "name": path.name,
-        "inputs": r.sha(manifest(files)),
+        "inputs": inputs,
         "encrypted": r.sha(encrypted),
     }
     r.publish(INDEX, json.dumps(record).encode(), replace=True)

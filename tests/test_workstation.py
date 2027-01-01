@@ -36,17 +36,12 @@ class Workstation(unittest.TestCase):
                 capture_output=True,
             )
 
+        self.git = git
         git("init", "-b", "main")
+        git("config", "user.name", "test")
+        git("config", "user.email", "test@example.invalid")
         git("add", "docs", "requirements.txt")
-        git(
-            "-c",
-            "user.name=test",
-            "-c",
-            "user.email=test@example.invalid",
-            "commit",
-            "-m",
-            "fixture",
-        )
+        git("commit", "-m", "fixture")
         self.enterContext(
             patch.multiple(
                 r,
@@ -111,6 +106,7 @@ done
         return kit.save_kit(kit.sources())
 
     def test_round_trip(self):
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         path = self.save()
         self.assertEqual(kit.check_kit(), path)
         data = r.private(path)
@@ -126,6 +122,11 @@ done
         bundle = r.DATA / "fixture.bundle"
         bundle.write_bytes(entries.pop("infrastructure.bundle"))
         self.assertEqual(entries, kit.sources())
+        self.assertIn(b"refs/remotes/origin/main", entries["git-refs"])
+        self.assertEqual(
+            set(kit.git("bundle", "list-heads", str(bundle)).splitlines()),
+            set(entries["git-refs"].splitlines()),
+        )
         subprocess.run(
             ["git", "clone", bundle, r.DATA / "restored"],
             capture_output=True,
@@ -150,6 +151,61 @@ done
     def test_stale_credentials(self):
         self.save()
         r.publish(r.SOURCE_PASSWORD, b"f" * 64, replace=True)
+        with self.assertRaisesRegex(r.Problem, "changed"):
+            kit.check_kit()
+
+    def test_push_to_local_remote(self):
+        remote = r.DATA / "remote.git"
+        self.git("init", "--bare", "-b", "main", str(remote))
+        self.git("remote", "add", "origin", str(remote))
+        self.git("push", "origin", "main")
+        self.git("commit", "--allow-empty", "-m", "recovery update")
+        path = self.save()
+        index = kit.INDEX.read_bytes()
+        refs = kit.git("show-ref", "--head")
+        self.git("push", "origin", "main")
+        self.assertNotEqual(kit.git("show-ref", "--head"), refs)
+        self.assertEqual(kit.check_kit(), path)
+        self.assertEqual(kit.INDEX.read_bytes(), index)
+        with patch.object(r, "sync") as sync, patch.object(kit, "crypt") as crypt:
+            kit.scheduled()
+            sync.assert_called_once()
+            crypt.assert_not_called()
+        self.git("tag", "new-release")
+        with self.assertRaisesRegex(r.Problem, "changed"):
+            kit.check_kit()
+        self.git("tag", "-d", "new-release")
+        self.git("commit", "--allow-empty", "-m", "new local commit")
+        with self.assertRaisesRegex(r.Problem, "changed"):
+            kit.check_kit()
+
+    def test_first_push_and_remote_only_history(self):
+        path = self.save()
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.assertEqual(kit.check_kit(), path)
+        self.git("branch", "new-local-branch")
+        with self.assertRaisesRegex(r.Problem, "changed"):
+            kit.check_kit()
+        self.git("branch", "-d", "new-local-branch")
+        other = kit.git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "remote work")
+        self.git("update-ref", "refs/remotes/origin/main", other.decode().strip())
+        with self.assertRaisesRegex(r.Problem, "changed"):
+            kit.check_kit()
+
+    def test_changed_refs_during_bundle_creation(self):
+        files = kit.sources()
+        self.git("branch", "other")
+        with self.assertRaisesRegex(r.Problem, "changed during bundle creation"):
+            kit.pack(files)
+
+    def test_legacy_index(self):
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        path = self.save()
+        record = json.loads(kit.INDEX.read_bytes())
+        record["inputs"] = r.sha(kit.manifest(kit.sources()))
+        r.publish(kit.INDEX, json.dumps(record).encode(), replace=True)
+        self.assertEqual(kit.check_kit(), path)
+        r.publish(r.PASSWORD, b"f" * 64, replace=True)
         with self.assertRaisesRegex(r.Problem, "changed"):
             kit.check_kit()
 

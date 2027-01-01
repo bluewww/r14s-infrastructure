@@ -38,9 +38,11 @@ The user timer runs near minute 52 of each hour, catching
 up at the next active user session. A suspended or logged-out machine may lag.
 The service checks for a missing, damaged or stale kit and issues a desktop
 notification on failure. It keeps copying even when the kit needs refreshing.
-Local checks detect changes to local credential files, Git refs and checkout
-cleanliness. They cannot detect changes present only on the VPS or check
-whether a disconnected USB drive has the latest file.
+The kit includes all Git refs. Pushing an archived commit does not require
+a refresh. The check ignores remote-tracking refs whose commits are already
+in local history. It still checks HEAD, local branches, tags, remote-only
+commits, checkout cleanliness and credentials. It never fetches from Git.
+It cannot see changes present only on the VPS or a disconnected drive.
 
 The copy uses a dedicated pinned Restic executable and reads only the r14s
 repository. It skips busy source repositories, never prunes, and preserves
