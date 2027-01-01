@@ -30,7 +30,7 @@ After an interrupted run, treat any remaining temporary disks as private.
 
 ## Monitoring rehearsal
 
-Run `./infra test` on the monitoring branch. The VM starts the old hourly
+Run `./infra test` from the maintenance checkout. The VM starts the old hourly
 disk timer, installs the candidate and checks the files against the new
 manifest. Each case uses a separate disk.
 
@@ -40,6 +40,10 @@ manifest. Each case uses a separate disk.
 | Reboot before confirmation | The boot service restores the files and starts the old timer. |
 | Reboot after confirmation | The change survives. Manual rollback restores the files and timer. |
 | Timeout | The systemd timer restores the files and timer without the installer. |
+
+The update runs rsnapshot against a synthetic tree. It restores a copy
+made with the old filters and two made with the new filters. It checks
+hard links, permissions and the exact set of files.
 
 Each case tests SSH and delivery through the local mail peer. The update
 also tests real local mail submission under the host monitor's restrictions.

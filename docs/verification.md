@@ -63,6 +63,14 @@ commit. Rehearsal sends the reviewed deployment helpers separately.
 
 ## Check deployment packaging
 
+The [maintenance definition](../releases/maintenance.json) pins the
+configuration commit and the rollout and backup history helpers. The lab
+and production use the same files, transaction and rollback program with
+different host checks. The production preflight also requires journal
+evidence of successful backups. Before the first scheduled weekly jobs,
+it accepts the verified initial backup. A missed due run stops deployment.
+
+The following checks also cover the previous reporting release.
 The [reporting definition](../releases/reporting.json) pins full Git commit
 IDs and SHA-256 digests. Both packaging and rehearsal read `tools/transaction.py`
 from the rollback commit and the other three helpers from `tools/deployment/`
