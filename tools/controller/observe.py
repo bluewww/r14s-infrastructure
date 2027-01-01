@@ -89,6 +89,9 @@ def probe(entries, zone, expected):
     result = ""
     for name, meta in entries.items():
         path = Path(name)
+        if meta is None:
+            result += "M" if os.path.lexists(path) else "="
+            continue
         try:
             st = path.lstat()
             if (
@@ -138,7 +141,32 @@ def committed(changes, revision):
     return changes
 
 
-def probe_source(revision: str, *, approved: str | None = None):
+def maintenance_state(revision, changes, previous):
+    import os
+    import stat
+
+    path = Path("/var/lib/r14s-deploy/phase9e.state")
+    if not os.path.lexists(path):
+        return {}
+    info = path.lstat()
+    if (
+        not previous
+        or path.resolve() != path
+        or info.st_uid
+        or info.st_gid
+        or info.st_mode != stat.S_IFREG | 0o600
+        or info.st_nlink != 1
+        or info.st_size != 40
+        or path.read_text() != revision
+    ):
+        raise ValueError("Unsafe or pending maintenance release")
+    print("RELEASE", revision)
+    return changes
+
+
+def probe_source(
+    revision: str, *, approved: str | None = None, candidate: str | None = None
+):
     hostname = "trashbox" if approved else "r14s-lab"
     entries = read_tree(revision)
     entries.update(
@@ -154,8 +182,19 @@ def probe_source(revision: str, *, approved: str | None = None):
         }
         update = (
             inspect.getsource(committed)
-            + f"entries.update(committed({catalog.as_dict(changes)!r},{approved!r}))\n"
+            + f"previous = committed({catalog.as_dict(changes)!r},{approved!r})\n"
+            + "entries.update(previous)\n"
         )
+        if candidate:
+            latest = read_tree(candidate)
+            current = read_tree(approved)
+            replacements = catalog.as_dict(
+                {k: v for k, v in latest.items() if current[k] != v}
+            )
+            delta = {**replacements, **dict.fromkeys(current.keys() - latest.keys())}
+            update += inspect.getsource(maintenance_state) + (
+                f"entries.update(maintenance_state({candidate!r},{delta!r},previous))\n"
+            )
     code = (
         "import hashlib,socket,sys\nfrom pathlib import Path\nfrom xml.etree import ElementTree\n"
         f"if socket.gethostname() != {hostname!r}: sys.exit(1)\n"
@@ -171,7 +210,12 @@ def probe_source(revision: str, *, approved: str | None = None):
 def production(report: release.ReportingRelease):
     if not sys.stdin.isatty():
         raise ValueError("Use an interactive terminal for sudo")
-    entries, code = probe_source(report.audited, approved=report.approved)
+    from tools.controller import maintenance
+
+    candidate = maintenance.definition()["revision"] if maintenance.enabled() else None
+    entries, code = probe_source(
+        report.audited, approved=report.approved, candidate=candidate
+    )
     command = shlex.join(
         ["sudo", "-p", "SUDO\n", "--", "/usr/bin/python3", "-IB", "-c", code]
     )
@@ -200,6 +244,8 @@ def production(report: release.ReportingRelease):
                 print("sudo password on r14s.ch", file=sys.stderr, flush=True)
             elif line.strip() == b"RELEASE " + report.approved.encode():
                 base = report.approved
+            elif candidate and line.strip() == b"RELEASE " + candidate.encode():
+                base = candidate
             elif line.startswith(b"R14S "):
                 rows.append(line[5:].strip())
     if (
@@ -254,8 +300,7 @@ def main(args):
                 continue
             kind = "add" if not old else "remove" if not new else "change"
             labels = [
-                m.mode + " " + m.sha256[:12] if m else "absent"
-                for m in (old, new)
+                m.mode + " " + m.sha256[:12] if m else "absent" for m in (old, new)
             ]
             print(kind, path, " -> ".join(labels))
             changed.append("files" + path)
