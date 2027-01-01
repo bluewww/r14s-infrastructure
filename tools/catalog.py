@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ROOT / "files"
 BASE = "/usr/local/lib/r14s-7b-baseline.json"
-BASE_SHA = "c935939bb02245845de0fcf135e3cef65ff9b60e8e6c4f2aa73dcfed67afac33"
+BASE_SHA = "217706ffb702db5289815bb30df0e8ab50beb205a5cf657581d86ad1ef1cb7e3"
 PRIVATE = {"/etc/postfix/virtual", "/etc/postfix/login_maps.pcre"}
 EXECUTABLE = {
     "/usr/local/sbin/r14s-backup": "0700",

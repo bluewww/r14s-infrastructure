@@ -34,8 +34,10 @@ They do not run APT, create users, apply a firewall or contact a mail service.
 - A full restore with private data, ownership, package installation, masks,
   certificate validity and local aliases still needs the offline VM. Use
   [the procedure](recovery.md) with a recent compatible pair of snapshots.
-- One backup runs daily at 07:30 UTC. Mail runs at 00:15, 06:15, 12:15 and
-  18:15 UTC. Even on schedule, up to six hours of recent mail may be missing.
+- Full backups run daily at 07:30 UTC. Mail runs hourly at minute 15.
+  Check the new snapshot at minute 47 after a 30-minute grace period.
+  Keep the 48 most recent mail snapshots plus the longer retention periods.
+  A failure can still cost roughly an hour of mail even on schedule.
   The Postfix queue is outside these snapshots.
 - The existing vmail account at UID 1001 owned the filter directory and has
   no home directory. The guest uses a root-owned filter and compiles it afresh.

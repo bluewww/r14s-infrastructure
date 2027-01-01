@@ -30,7 +30,7 @@ SERVICES = (
     "systemd-timesyncd",
 )
 UPDATES = ("apt-daily", "apt-daily-upgrade", "certbot")
-RESTIC = {"mail": 8, "full": 30, "check": 192, "retention": 192}
+RESTIC = {"mail": 2, "full": 30, "check": 192, "retention": 192}
 LOCAL = {"daily": 30, "weekly": 192}
 URL = re.compile(
     r"https://(?:uptime\.betterstack\.com|incidents\.betterstack\.com|betteruptime\.com)/api/v1/heartbeat/[a-zA-Z0-9_-]{8,}"
@@ -393,7 +393,7 @@ def assurance(job):
     name = "r14s-review" if host_job else "r14s-restore-check"
     running(check_units([name + ".timer"])[name + ".timer"])
     data = json.loads((Path("/var/lib") / name / "status.json").read_text())
-    fresh(data["stamp"], 30 if host_job else 8)
+    fresh(data["stamp"], 30 if host_job else 2)
     require(data["ok"] is True)
     if host_job and float(Path("/proc/uptime").read_text().split()[0]) > 1200:
         require(

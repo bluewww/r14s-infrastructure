@@ -122,16 +122,16 @@ def select(rows, tag, now):
                 tag.capitalize() + " snapshot is missing a required source.",
             )
         items.append((stamp, row["id"]))
-    # The existing timer starts mail at 00/06/12/18:15 UTC and full at 07:30.
+    # Mail runs at minute 15 every hour. Full runs at 07:30 UTC.
     # Require a new snapshot for the latest completed window, even when the
     # previous snapshot is still inside the independent heartbeat's age limit.
-    period, offset = (DAY, 7 * 3600 + 30 * 60) if tag == "full" else (6 * 3600, 15 * 60)
+    period, offset = (DAY, 7 * 3600 + 30 * 60) if tag == "full" else (3600, 15 * 60)
     grace = 15 * 60 if tag == "full" else 30 * 60
     due = ((now - offset - grace) // period) * period + offset
     need(
         items
         and max(items)[0] >= due - 60
-        and now - max(items)[0] <= (30 if tag == "full" else 8) * 3600,
+        and now - max(items)[0] <= (30 if tag == "full" else 2) * 3600,
         tag.capitalize() + " snapshot missing or overdue.",
     )
     return max(items)

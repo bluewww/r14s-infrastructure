@@ -2,7 +2,7 @@
 Description=Schedule r14s mail backups
 
 [Timer]
-OnCalendar=*-*-* 00,06,12,18:15:00 UTC
+OnCalendar=*-*-* *:15:00 UTC
 Persistent=true
 AccuracySec=1min
 Unit=r14s-backup@mail.service

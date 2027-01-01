@@ -109,7 +109,7 @@ def run(job):
             restic('check')
             for tag in ('mail', 'full'):
                 restic('forget', '--host', HOST, '--tag', tag, '--group-by', 'host,tags',
-                       '--keep-last', '8' if tag == 'mail' else '2', '--keep-daily', '14',
+                       '--keep-last', '48' if tag == 'mail' else '2', '--keep-daily', '14',
                        '--keep-weekly', '8', '--keep-monthly', '12', '--keep-yearly', '3')
             restic('prune')
         else:

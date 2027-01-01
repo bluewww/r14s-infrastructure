@@ -899,13 +899,9 @@ def due(kind, previous, now):
         if target > local:
             target -= datetime.timedelta(days=1)
         return previous["stamp"] < target.timestamp()
-    midnight = now - now % DAY
-    target = max(
-        midnight + hour * 3600 + 45 * 60
-        for hour in (-6, 0, 6, 7, 12, 18)
-        if midnight + hour * 3600 + 45 * 60 <= now
-    )
-    return previous["stamp"] < target
+    # Check after each hourly backup's 30-minute grace period.
+    target = ((now - 45 * 60) // 3600) * 3600 + 45 * 60
+    return previous["stamp"] < target or previous["stamp"] <= Path(__file__).stat().st_mtime
 
 
 def main(kind):

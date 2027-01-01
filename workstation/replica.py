@@ -356,7 +356,7 @@ def sync(install=False):
         flush=True,
     )
     need(
-        time.time() - latest["mail"] < 8 * 3600
+        time.time() - latest["mail"] < 2 * 3600
         and time.time() - latest["full"] < 30 * 3600,
         "Swiss backup overdue. All available copies were retained.",
     )

@@ -34,7 +34,7 @@ Refresh both copies after changes and retire superseded credentials securely.
 
 ## Operation
 
-The user timer runs around 00:52, 06:52, 07:52, 12:52 and 18:52 UTC, catching
+The user timer runs near minute 52 of each hour, catching
 up at the next active user session. A suspended or logged-out machine may lag.
 The service checks for a missing, damaged or stale kit and issues a desktop
 notification on failure. It keeps copying even when the kit needs refreshing.
@@ -70,5 +70,6 @@ if that changes. Never remove the local password while any replica depends on it
 Run `python3 -IB tests/test_workstation.py` from the Git project root. The tests
 use synthetic credentials, real GnuPG and a temporary Git history. The original
 lab checks in `tests/check` remain independent of workstation dependencies.
-The 8A.2b schedule change also needs to update the source age limits in
-`workstation/replica.py` and the local timer if more frequent pulls are desired.
+A mail snapshot two hours old triggers a warning. If only the pre-hourly Git
+revision is in the kit, synchronization continues with a daily reminder.
+Missing or damaged archives and changed credentials still raise failures.

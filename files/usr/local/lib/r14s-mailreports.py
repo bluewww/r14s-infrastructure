@@ -402,7 +402,7 @@ class Report:
         initial = history.get("last_initial", 0)
         waiting = False
         for job, label, hours in (
-            ("mail", "mail backup", 8),
+            ("mail", "mail backup", 2),
             ("full", "full backup", 30),
             ("retention", "backup cleanup", 192),
             ("check", "restore test", 192),
@@ -693,7 +693,7 @@ def read_metrics():
 def operational_checks(report, now):
     for label, name, age in (
         ("Daily review", "r14s-review", 30),
-        ("Recovery", "r14s-restore-check", 8),
+        ("Recovery", "r14s-restore-check", 2),
     ):
         try:
             with (Path("/var/lib") / name / "report.json").open("rb") as f:

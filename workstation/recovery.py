@@ -142,6 +142,10 @@ def crypt(data, *, decrypt=False):
     return proc.stdout
 
 
+class PriorKit(r.Problem):
+    """Only the previous infrastructure revision needs refreshing."""
+
+
 def check_kit():
     r.need(INDEX.exists(), "Recovery kit not created yet. Run the kit command.")
     record = json.loads(r.private(INDEX))
@@ -154,10 +158,21 @@ def check_kit():
         path.is_file() and r.sha(r.private(path)) == record["encrypted"],
         "Encrypted kit missing or damaged.",
     )
-    r.need(
-        r.sha(manifest(sources())) == record["inputs"],
-        "Recovery materials changed. Rebuild and redistribute the kit.",
-    )
+    files = sources()
+    if r.sha(manifest(files)) != record["inputs"]:
+        # A postponed refresh only applies if all credentials and other inputs still match.
+        previous = "aed08179fe168321c070251095b2c575e847f100"
+        current = git("rev-parse", "HEAD").decode().strip()
+        r.need(
+            files["git-refs"] == f"{current} HEAD\n{current} refs/heads/main\n".encode()
+            and git("log", "-1", "--format=%P %s").decode().strip()
+            == previous + " Schedule hourly r14s mail backups and verification",
+            "Infrastructure history changed. Rebuild and redistribute the kit.",
+        )
+        files["git-refs"] = f"{previous} HEAD\n{previous} refs/heads/main\n".encode()
+        if r.sha(manifest(files)) == record["inputs"]:
+            raise PriorKit("The kit has the previous Git revision. Refresh it when ready.")
+        raise r.Problem("Recovery materials changed. Rebuild and redistribute the kit.")
     return path
 
 
@@ -231,6 +246,7 @@ def kit():
 
 def scheduled():
     problems = []
+    reminder = None
     awaiting = (
         not INDEX.exists() and 0 <= time.time() - r.LOCAL_ID.stat().st_mtime < 3600
     )
@@ -239,6 +255,8 @@ def scheduled():
     for operation in (r.sync,) if awaiting else (check_kit, r.sync):
         try:
             operation()
+        except PriorKit as exc:
+            reminder = str(exc)
         except r.Problem as exc:
             problems.append(str(exc))
         except Exception as exc:  # noqa: BLE001 - keep copying if the kit check fails
@@ -259,7 +277,17 @@ def scheduled():
             timeout=15,
         )
         raise r.Problem(message)
-    if not awaiting:
+    if reminder:
+        print(reminder)
+        marker = r.DATA / "kit-reminder"
+        if not marker.exists() or not 0 <= time.time() - marker.stat().st_mtime < 86400:
+            notice = subprocess.run(
+                ["/usr/bin/notify-send", "r14s recovery kit", reminder],
+                capture_output=True, check=False, timeout=15,
+            )
+            if notice.returncode == 0:
+                r.publish(marker, b"1\n", replace=True)
+    elif not awaiting:
         print("Recovery kit is current.")
 
 
