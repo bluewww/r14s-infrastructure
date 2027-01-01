@@ -116,6 +116,25 @@ class Transactions(unittest.TestCase):
         self.assertEqual(self.files, self.before)
         self.assertFalse(self.record.exists())
 
+    def test_timeout_cannot_be_confirmed(self):
+        def timeout():
+            timer = json.loads(self.record.read_bytes())["timer"]
+            tx.undo(timer)
+
+        with self.assertRaises(RuntimeError):
+            self.deploy(timeout)
+        self.assertFalse(self.record.exists())
+        self.assertEqual(self.files, self.before)
+
+    def test_confirmed_boot_keeps_files(self):
+        self.files.update(self.after)
+        saved = self.expected()
+        self.record.write_text(json.dumps(saved))
+        self.boot.write_text("0a36ca1f-73db-4004-897b-95b14099bf03\n")
+        tx.undo("boot")
+        self.assertEqual(self.files, self.after)
+        self.assertEqual(json.loads(self.record.read_bytes()), saved)
+
     def test_timer_and_boot(self):
         timer = "r14s-undo-" + "a" * 24
         saved = {**self.expected(), "timer": timer}

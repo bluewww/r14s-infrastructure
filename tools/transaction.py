@@ -9,8 +9,11 @@ import stat
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable, Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Literal, NotRequired, TypedDict
 
 FILES = (
@@ -118,11 +121,11 @@ def write(path, data, mode):
             tmp.unlink(missing_ok=True)
 
 
-def current():
+def current() -> dict[str, bytes]:
     return {name: read(name) for name in FILES}
 
 
-def apply(source, target):
+def apply(source: Mapping[str, bytes], target: Mapping[str, bytes]) -> None:
     actual = current()
     for name in FILES:
         need(actual[name] in (source[name], target[name]), "Unexpected edit " + name)
@@ -133,12 +136,66 @@ def apply(source, target):
     need(current() == target, "File verification failed")
 
 
+@dataclass(frozen=True, slots=True)
+class Release:
+    revision: str
+    before: Mapping[str, bytes]
+    after: Mapping[str, bytes]
+
+    def __post_init__(self):
+        need(
+            self.before.keys() == self.after.keys() == set(FILES),
+            "Unexpected deployment scope",
+        )
+        need(
+            all(
+                isinstance(value, bytes)
+                for image in (self.before, self.after)
+                for value in image.values()
+            ),
+            "Expected deployment file bytes",
+        )
+        object.__setattr__(self, "before", MappingProxyType(dict(self.before)))
+        object.__setattr__(self, "after", MappingProxyType(dict(self.after)))
+
+
+@dataclass(frozen=True, slots=True)
+class Pending:
+    release: Release
+    boot: str
+    timer: str
+
+
+@dataclass(frozen=True, slots=True)
+class Confirmed:
+    release: Release
+    boot: str
+
+
+Record = Pending | Confirmed
+
+
 class Receipt(TypedDict):
     before: dict[str, str]
     after: dict[str, str]
     revision: str
     boot: str
     timer: NotRequired[str]
+
+
+def validate_revision(revision: str) -> None:
+    need(
+        isinstance(revision, str) and re.fullmatch(r"lab|[0-9a-f]{40}", revision),
+        "Invalid rollback revision",
+    )
+
+
+def validate_boot(boot: str) -> None:
+    need(
+        isinstance(boot, str)
+        and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", boot),
+        "Invalid rollback boot ID",
+    )
 
 
 def unique_fields(pairs):
@@ -159,16 +216,8 @@ def receipt() -> Receipt | None:
         and Receipt.__required_keys__ <= data.keys() <= Receipt.__annotations__.keys(),
         "Invalid rollback fields",
     )
-    need(
-        isinstance(data["revision"], str)
-        and re.fullmatch(r"lab|[0-9a-f]{40}", data["revision"]),
-        "Invalid rollback revision",
-    )
-    need(
-        isinstance(data["boot"], str)
-        and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", data["boot"]),
-        "Invalid rollback boot ID",
-    )
+    validate_revision(data["revision"])
+    validate_boot(data["boot"])
     if "timer" in data:
         need(
             isinstance(data["timer"], str)
@@ -190,13 +239,35 @@ def receipt() -> Receipt | None:
     return data
 
 
+def unpack(record: Receipt, key: Literal["before", "after"]) -> dict[str, bytes]:
+    return {name: bytes.fromhex(record[key][name]) for name in FILES}
+
+
+def read_record() -> Record | None:
+    data = receipt()
+    if data is None:
+        return None
+    release = Release(data["revision"], unpack(data, "before"), unpack(data, "after"))
+    if "timer" in data:
+        return Pending(release, data["boot"], data["timer"])
+    return Confirmed(release, data["boot"])
+
+
 def armed() -> bool:
-    record = receipt()
-    return record is not None and "timer" in record
+    return isinstance(read_record(), Pending)
 
 
-def save(record):
-    write(RECEIPT, json.dumps(record).encode(), 0o600)
+def save(record: Record) -> None:
+    release = record.release
+    data: Receipt = {
+        "before": {name: value.hex() for name, value in release.before.items()},
+        "after": {name: value.hex() for name, value in release.after.items()},
+        "revision": release.revision,
+        "boot": record.boot,
+    }
+    if isinstance(record, Pending):
+        data["timer"] = record.timer
+    write(RECEIPT, json.dumps(data).encode(), 0o600)
 
 
 def install_boot(source: bytes):
@@ -291,7 +362,9 @@ WantedBy=multi-user.target
     )
 
 
-def schedule(record, seconds):
+def schedule(release: Release, seconds: int) -> Pending:
+    boot = BOOT_ID.read_text().strip()
+    validate_boot(boot)
     unit = "r14s-undo-" + os.urandom(12).hex()
     subprocess.run(
         [
@@ -309,83 +382,75 @@ def schedule(record, seconds):
         check=True,
         timeout=15,
     )
-    record["boot"] = BOOT_ID.read_text().strip()
-    record["timer"] = unit
-    save(record)
-    return unit
+    pending = Pending(release, boot, unit)
+    save(pending)
+    return pending
 
 
-def cancel(unit):
+def cancel(unit: str) -> None:
     subprocess.run(
         ["systemctl", "--no-block", "stop", unit + ".timer"], capture_output=True
     )
 
 
-def unpack(record: Receipt, key: Literal["before", "after"]) -> dict[str, bytes]:
-    return {name: bytes.fromhex(record[key][name]) for name in FILES}
-
-
-def restore(record):
-    apply(unpack(record, "after"), unpack(record, "before"))
+def restore(record: Pending) -> None:
+    apply(record.release.after, record.release.before)
     RECEIPT.unlink()
     sync_dir(ROOT)
 
 
-def undo(unit):
+def undo(unit: str) -> None:
     with locked():
-        record = receipt()
-        if record is None or "timer" not in record:
+        record = read_record()
+        if not isinstance(record, Pending):
             return
-        if unit == "boot" and record["boot"] != BOOT_ID.read_text().strip():
+        if unit == "boot" and record.boot != BOOT_ID.read_text().strip():
             restore(record)
             print("Recovered interrupted reporting update at boot.", flush=True)
-        elif record["timer"] == unit:
+        elif record.timer == unit:
             restore(record)
 
 
 def rollback() -> bool:
     with locked():
-        record = receipt()
-        if not record:
+        record = read_record()
+        if record is None:
             return False
-        unit = record.get("timer")
-        if not unit:
-            need(current() == unpack(record, "after"), "Unexpected file drift")
-            unit = schedule(record, 60)
+        if isinstance(record, Confirmed):
+            need(current() == record.release.after, "Unexpected file drift")
+            record = schedule(record.release, 60)
         restore(record)
-    cancel(unit)
+    cancel(record.timer)
     return True
 
 
 def deploy(
     before: dict[str, bytes],
     after: dict[str, bytes],
-    verify,
+    verify: Callable[[], None],
     seconds: int = 420,
     *,
-    source=None,
-    revision="lab",
+    source: bytes | None = None,
+    revision: str = "lab",
 ) -> bool:
-    need(set(before) == set(after) == set(FILES), "Unexpected deployment scope")
+    release = Release(revision, before, after)
+    validate_revision(revision)
     need(type(seconds) is int and seconds > 0, "Invalid timeout")
     with locked():
-        need(not armed(), "Another deployment is running")
+        previous = read_record()
+        need(not isinstance(previous, Pending), "Another deployment is running")
         actual = current()
-        if actual == after:
-            previous = receipt()
+        if actual == release.after:
             need(
-                before == after or previous and unpack(previous, "after") == after,
+                release.before == release.after
+                or previous is not None
+                and previous.release.after == release.after,
                 "Unrecorded target state",
             )
             return False
-        need(actual == before, "Unexpected file drift")
+        need(actual == release.before, "Unexpected file drift")
         install_boot(source if source is not None else Path(__file__).read_bytes())
-        record: dict[str, str | dict[str, str]] = {
-            label: {name: data.hex() for name, data in files.items()}
-            for label, files in (("before", before), ("after", after))
-        }
-        record["revision"] = revision
-        unit = schedule(record, seconds)
+        pending = schedule(release, seconds)
         print(
             "Boot recovery enabled. Rollback timer armed for",
             seconds,
@@ -393,27 +458,26 @@ def deploy(
             flush=True,
         )
         try:
-            apply(before, after)
+            apply(release.before, release.after)
         except BaseException:
-            restore(record)
-            cancel(unit)
+            restore(pending)
+            cancel(pending.timer)
             raise
     try:
         verify()
         with locked():
-            pending = receipt()
+            active = read_record()
             need(
-                pending and pending.get("timer") == unit,
+                isinstance(active, Pending) and active.timer == pending.timer,
                 "Deployment timed out or rolled back",
             )
-            need(current() == after, "Files changed during verification")
-            del record["timer"]
-            save(record)
+            need(current() == release.after, "Files changed during verification")
+            save(Confirmed(release, pending.boot))
     except BaseException:
-        undo(unit)
-        cancel(unit)
+        undo(pending.timer)
+        cancel(pending.timer)
         raise
-    cancel(unit)
+    cancel(pending.timer)
     return True
 
 

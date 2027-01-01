@@ -120,27 +120,6 @@ class Release(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 transaction.guard()
 
-    def test_reboot_is_distinct_from_timer(self):
-        with patch.object(transaction, "locked"), patch.object(
-            transaction, "receipt", return_value={"timer": "a", "boot": "current"}
-        ), patch.object(transaction, "BOOT_ID") as boot, patch.object(
-            transaction, "restore"
-        ) as restored:
-            boot.read_text.return_value = "current\n"
-            transaction.undo("boot")
-            transaction.undo("older-timer")
-            restored.assert_not_called()
-            boot.read_text.return_value = "different\n"
-            transaction.undo("boot")
-            restored.assert_called_once()
-
-    def test_confirmed_boot_keeps_files(self):
-        with patch.object(transaction, "locked"), patch.object(
-            transaction, "receipt", return_value={"boot": "previous"}
-        ), patch.object(transaction, "restore") as restored:
-            transaction.undo("boot")
-            restored.assert_not_called()
-
 
 if __name__ == "__main__":
     unittest.main()
