@@ -261,7 +261,7 @@ def dkim():
 
 ZONE = "/etc/firewalld/zones/public.xml"
 WORKER = "/usr/local/lib/r14s-7b.py"
-MANIFEST_SHA = "546a921819c95c8ca7193a00c15943b74f21af74b1dfca3936e05179e60a1a3f"
+MANIFEST_SHA = "90ce587cec1c88e139f6a5af7e40ba6e972fdb204472b652e320e06d3f2d7bd5"
 MODES = {}
 
 
@@ -738,11 +738,6 @@ def storage(report):
                         f"{key.capitalize()} grew by {growth} MiB in {row['day'] - old['day']} days.",
                     ]
                 )
-    if (
-        fs.f_bavail <= 0.1 * (fs.f_blocks - fs.f_bfree + fs.f_bavail)
-        or fs.f_favail <= 0.1 * fs.f_files
-    ):
-        report["critical"].append(["Storage", "Under 10% of space or inodes remains."])
 
 
 def certificate_checks(report):

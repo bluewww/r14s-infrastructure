@@ -5,6 +5,7 @@ import runpy
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 LIB = Path(__file__).resolve().parents[1] / "files/usr/local/lib"
@@ -13,6 +14,26 @@ scope = collector["integrity"].__globals__
 
 
 class Collector(unittest.TestCase):
+    def test_certificate_expiry_from_restored_files(self):
+        def command(*args):
+            if args[0] == "systemctl":
+                return ""
+            self.assertEqual(
+                args[-1], f"/etc/letsencrypt/live/{next(domains)}/fullchain.pem"
+            )
+            return "notAfter=Dec 31 00:00:00 2040 GMT"
+
+        domains = iter(("r14s.ch", "mail.r14s.ch", "mta-sts.r14s.ch"))
+        fs = SimpleNamespace(
+            f_blocks=1000, f_bfree=151, f_bavail=151, f_files=0, f_frsize=4096
+        )
+        with patch.dict(scope, run=command), patch("os.statvfs", return_value=fs):
+            report = collector["host"]()
+        self.assertEqual(report["disk_percent"], 84)
+        self.assertEqual(report["inode_percent"], 0)
+        for key in ("days_web", "days_mail", "days_sts"):
+            self.assertGreater(report[key], 0)
+
     def test_permission_errors_are_not_mismatches(self):
         for error, expected, changed in (
             ("debsums: permission denied", 1, []),

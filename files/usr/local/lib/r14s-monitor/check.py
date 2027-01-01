@@ -166,7 +166,6 @@ def notify_disk(level, disk, inodes, available):
     except FileNotFoundError:
         previous = "healthy"
     require(previous in ("healthy", "warning", "critical"))
-    # Send once per incident, escalate once, then wait for both to recover.
     if level == previous or (previous == "critical" and level == "warning"):
         return
 

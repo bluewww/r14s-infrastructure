@@ -584,15 +584,14 @@ def apt():
 
 def host():
     fs = os.statvfs("/")
+    used = fs.f_blocks - fs.f_bfree
     failed = run(
         "systemctl", "--failed", "--no-legend", "--plain", "--no-pager"
     ).splitlines()
     data = {
         "free_mib": fs.f_bavail * fs.f_frsize // 1048576,
-        "disk_percent": round(
-            100 * (1 - fs.f_bavail / (fs.f_blocks - fs.f_bfree + fs.f_bavail))
-        ),
-        "inode_percent": round(100 * (1 - fs.f_favail / fs.f_files)),
+        "disk_percent": 100 * used // (used + fs.f_bavail),
+        "inode_percent": 100 * (fs.f_files - fs.f_favail) // fs.f_files if fs.f_files else 0,
         "failed_units": len(failed),
         "failed_names": names(
             (line.split()[0] for line in failed if line.strip()), units=True
@@ -612,7 +611,7 @@ def host():
             "-noout",
             "-enddate",
             "-in",
-            "/etc/letsencrypt/live/" + domain + "/cert.pem",
+            "/etc/letsencrypt/live/" + domain + "/fullchain.pem",
         )
         expiry = dt.datetime.strptime(
             raw.split("=", 1)[1], "%b %d %H:%M:%S %Y %Z"
