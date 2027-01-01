@@ -8,17 +8,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
-from tools.controller import observe
 
 
 def main(args):
     if args and args[0] in ("status", "diff"):
+        from tools.controller import observe
+
         return observe.main(args)
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(required=True, dest="action")
     commands.add_parser("status", help="list managed changes between commits")
     commands.add_parser("diff", help="show managed changes between commits")
-    commands.add_parser("lint", help="run Ruff, ty and ShellCheck offline")
+    commands.add_parser("lint", help="check imports, Ruff, ty and ShellCheck offline")
     commands.add_parser("check", help="run offline repository checks with synthetic data")
     commands.add_parser(
         "release-check", help="check the committed reporting package offline"
@@ -71,6 +72,8 @@ def main(args):
     elif opts.action == "prepare":
         cmd = [sys.executable, "-IB", "tools/catalog.py", "--refresh"]
     else:
+        from tools.controller import observe
+
         try:
             base = observe.reporting().audited if opts.base is None else opts.base
         except (OSError, ValueError, subprocess.SubprocessError):

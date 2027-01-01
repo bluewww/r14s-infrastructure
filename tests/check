@@ -22,6 +22,7 @@ shell_checks() {
 }
 python_sources=(tools lab workstation tests infra lab/drill lab/base/run-stage)
 check 'Ruff' .venv/bin/ruff check "${python_sources[@]}"
+check 'Python import boundaries' python3 -IB tests/check_imports.py
 check 'ty' .venv/bin/ty check "${python_sources[@]}"
 check 'ShellCheck' shell_checks
 if [ "${1:-}" = --lint ]; then
