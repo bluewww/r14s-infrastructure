@@ -70,7 +70,7 @@ if that changes. Never remove the local password while any replica depends on it
 ## Validation
 
 Run `python3 -IB tests/test_workstation.py` from the Git project root. The tests
-use synthetic credentials, real GnuPG and a temporary Git history. Run `./tests/check` separately to check the playbooks and lab scripts.
+use synthetic credentials, real GnuPG and a temporary Git history. Run `./infra check` for the full offline suite.
 A mail snapshot two hours old triggers a warning. If only the pre-hourly Git
 revision is in the kit, synchronization continues with a daily reminder.
 Missing or damaged archives and changed credentials still raise failures.

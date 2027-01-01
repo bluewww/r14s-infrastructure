@@ -18,6 +18,7 @@ def main(args):
     commands = parser.add_subparsers(required=True, dest="action")
     commands.add_parser("status", help="list managed changes between commits")
     commands.add_parser("diff", help="show managed changes between commits")
+    commands.add_parser("check", help="run offline repository checks with synthetic data")
     commands.add_parser("prepare", help="refresh local checksums before committing")
     test = commands.add_parser("test", help="deploy and roll back in disposable VMs")
     test.add_argument("--base", default=observe.AUDITED, help="trusted starting commit")
@@ -47,7 +48,9 @@ def main(args):
                 else "Stopped. Check the deployment output."
             )
         return 0
-    if opts.action == "prepare":
+    if opts.action == "check":
+        cmd = ["./tests/check"]
+    elif opts.action == "prepare":
         cmd = [sys.executable, "-IB", "tools/catalog.py", "--refresh"]
     else:
         cmd = ["./lab/drill", "--upgrade-from", opts.base]

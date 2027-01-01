@@ -9,10 +9,11 @@ GnuPG and Git with a temporary keyring and synthetic credentials.
 ```sh
 uv venv --python python3.13 .venv
 uv pip install --python .venv/bin/python -r requirements.txt
-./tests/check
-python3 -IB tests/test_workstation.py
+./infra check
 ```
 
+The check discovers `tests/test_*.py` and includes workstation recovery.
+It runs on uncommitted edits without contacting the VPS or opening backups.
 The preview stages the [catalog](../catalog.json) twice and checks for
 changes on the second run. The tests reject remote inventories, active
 network interfaces, altered snapshots, linked disks and partial Maildirs.
@@ -59,7 +60,7 @@ hash together. Repeat the checks and refresh the [encrypted kit](../workstation/
 
 Review every change under `files/` first. Keep secrets outside this tree.
 Run `python3 -IB tools/catalog.py --refresh`, inspect the Git diff and run
-`./tests/check`. Deploy the checker and its manifest together.
+`./infra check`. Deploy the checker and its manifest together.
 
 The daily check compares ownership, mode and contents with the catalog.
 The public firewall zone is compared by service names. Extra rules fail.

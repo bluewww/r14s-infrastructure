@@ -6,21 +6,22 @@ export ANSIBLE_HOME="$PWD/.ansible"
 export ANSIBLE_CONFIG="$PWD/ansible.cfg"
 umask 077
 runner=.venv/bin/ansible-playbook
-python3 -IB tools/catalog.py
-python3 -IB tests/test_recovery.py
-python3 -IB tests/test_review.py
-python3 -IB tests/test_sources.py
-python3 -IB tests/test_observe.py
-python3 -IB tests/test_transport.py
-python3 -IB tests/test_aliascheck.py
-python3 -IB tests/test_localmail.py
-python3 -IB tests/test_release.py
-python3 -IB tests/test_upgrade.py
-python3 -IB tests/test_lab.py
+check() {
+    label=$1
+    shift
+    if output=$("$@" 2>&1); then
+        printf 'PASS  %s\n' "$label"
+    else
+        printf 'FAIL  %s\n%s\n' "$label" "$output" >&2
+        exit 1
+    fi
+}
+check 'Managed files' python3 -IB tools/catalog.py
+check 'Python tests including workstation recovery' python3 -IB -m unittest discover -s tests
 for play in playbooks/*.yml; do
-    "$runner" --syntax-check "$play"
+    check "$play" "$runner" --syntax-check "$play"
 done
-"$runner" playbooks/preview.yml
+check 'Offline staging and second pass' "$runner" playbooks/preview.yml
 expect_refusal() {
     expected=$1
     shift
@@ -35,4 +36,4 @@ expect_refusal 'Remote execution is disabled' -e ansible_host=other.invalid play
 for name in provision restore verify; do
     expect_refusal 'Requires the offline guest console' --check "playbooks/$name.yml"
 done
-echo 'Refused both inventory overrides and all three guest plays on this workstation.'
+echo 'PASS  Inventory and guest refusals'
