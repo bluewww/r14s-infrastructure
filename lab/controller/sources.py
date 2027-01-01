@@ -12,7 +12,7 @@ import time
 from itertools import chain
 from pathlib import Path
 
-PROJECT = Path(__file__).resolve().parents[1]
+PROJECT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT))
 from lab.compare import inventory
 from tools import recover

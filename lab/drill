@@ -9,8 +9,9 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+GUEST = HERE / "guest"
 sys.path.insert(0, str(HERE.parent))
-from lab import sources, vm
+from lab.controller import sources, vm
 
 
 def provision(disk, revision):
@@ -42,7 +43,7 @@ def provision(disk, revision):
     )
     media.chmod(0o400)
     script = (
-        (HERE / "provision-guest").read_text().replace("MEDIA_HASH", vm.digest(media))
+        (GUEST / "provision-guest").read_text().replace("MEDIA_HASH", vm.digest(media))
     )
     vm.run(disk, "provision", script.encode(), media)
 
@@ -73,7 +74,7 @@ def restore(disk):
             "Transfer exceeds guest memory limit",
         )
         script = (
-            (HERE / "restore-guest")
+            (GUEST / "restore-guest")
             .read_text()
             .replace("MEDIA_SIZE", str(size))
             .replace("MEDIA_HASH", vm.digest(media))
@@ -90,17 +91,16 @@ def upgrade_files(base, target):
     files = deploy.helpers(target, observe.reporting(target))
     candidate = upgrade.plan(base, target, rehearsal=True)
     paths, files["probe.py"] = observe.probe_source(base)
-    files["rehearse.py"] = (HERE / "rehearse.py").read_text()
+    files["rehearse.py"] = (GUEST / "rehearse.py").read_text()
     files["candidate.py"] = f"FILES = {candidate!r}\nPATHS = {paths!r}"
     return files
 
 
 def guest_files(info, update):
-    files = {
-        name: (HERE / name).read_text()
-        for name in ("compare.py", "client.py", "checks.py", "dns.py")
-    }
-    files["compare.py"] = "EXPECTED_MAIL=" + repr(info) + "\n" + files["compare.py"]
+    compare = (HERE / "compare.py").read_text()
+    files = {"compare.py": f"EXPECTED_MAIL={info!r}\n{compare}"}
+    for name in ("client.py", "checks.py", "dns.py"):
+        files[name] = (GUEST / name).read_text()
     files.update(update)
     commands = []
     for name, source in files.items():
@@ -113,7 +113,7 @@ def guest_files(info, update):
 
 def test(disk, info, update):
     install = guest_files(info, update)
-    script = (HERE / "test-guest").read_text().replace("INSERT_FILES", install)
+    script = (GUEST / "test-guest").read_text().replace("INSERT_FILES", install)
     vm.image("check", disk)
     disk.chmod(0o400)
     pin = vm.digest(disk)
@@ -140,7 +140,7 @@ def test(disk, info, update):
                 vm.image(
                     "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", disk, target
                 )
-                arm = (HERE / "arm-guest").read_text()
+                arm = (GUEST / "arm-guest").read_text()
                 arm = arm.replace("INSERT_STAGE", "arm-" + case).replace(
                     "INSERT_FILES", install
                 )

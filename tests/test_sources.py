@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 import test_recovery
 
-from lab import sources
+from lab.controller import sources
 from workstation import replica
 
 
