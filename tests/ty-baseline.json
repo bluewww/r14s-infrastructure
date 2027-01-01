@@ -40,14 +40,6 @@
         "endColumn": 67,
         "lineCount": 1
       }
-    ],
-    "lab/rehearse.py": [
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 14,
-        "lineCount": 1
-      }
     ]
   }
 }
