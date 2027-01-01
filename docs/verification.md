@@ -30,6 +30,15 @@ pushes and pull requests. The hosted runner fetches Git history and installs
 dependencies first. It then runs the checks as a regular user in a separate
 network namespace. The job needs no deployment credentials or backup access.
 
+## Check deployment packaging
+
+Run `python3 -IB tests/test_packaging.py` in a checkout with full Git history.
+The suite builds a temporary commit with the reviewed report and the working
+copies of the deployment helpers. It decodes each command without running it.
+It compares the report files to the lab plan and the rollback helper to
+`f392092`. The installer checks the saved helper byte for byte.
+Review compatibility with saved transactions before changing that pin.
+
 ## Check a restore
 
 Run [the offline drill](../lab/README.md). Use these checks again before
