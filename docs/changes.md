@@ -1,9 +1,22 @@
 # Test a configuration change
 
+## Test the monitoring cleanup
+
+Run `./infra check` and then `./infra test` on sandkasten. The lab starts
+with the approved reporting release. It accepts only the [listed changes](../lab/drill).
+The [monitoring rehearsal](../lab/README.md#monitoring-rehearsal) uses the
+original recovery files to undo the update.
+
+The monitoring changes have no production installer. The reporting
+release check rejects them. Keep the existing disk timer active on the VPS
+until the updated monitor, daily review and rollback are ready together.
+
+## Change the health report
+
 Use a trusted checkout on sandkasten. The VPS accepts only the reviewed report release.
 A Git push never updates the VPS.
 
-## Review a commit
+### Review a commit
 
 After you edit the health report, update the checksums and review the patch.
 
@@ -23,10 +36,12 @@ Both commands compare the audited commit in the committed
 uncommitted edits. Set `--base REF` and `--target REF` to compare other commits
 with the same catalog format. A missing or stale catalog stops the check.
 
-## Rehearse the change
+### Rehearse the report change
 
-Run `./infra test` from a clean checkout. Use `--base REF` to select another
-trusted starting commit. The [lab](../lab/README.md) provisions that revision
+Run `./infra test` from a clean checkout. If the managed files match the
+approved report, the lab starts at the audited commit. Otherwise it starts
+at the approved commit. Use `--base REF` to select another trusted commit.
+The [lab](../lab/README.md) provisions that revision
 and restores the local backups. The test applies the committed health report
 and its two generated files. Other managed changes stop the test.
 
