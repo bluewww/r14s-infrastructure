@@ -1,0 +1,244 @@
+"""Compare committed files. Query the fixed production baseline only on request."""
+
+import argparse
+import hashlib
+import inspect
+import os
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+from xml.etree import ElementTree
+
+from tools import catalog
+
+AUDITED = "aecdb0aab2a1454b0fd27fd5c1cd84e93aaf6f96"
+ZONE = "/etc/firewalld/zones/public.xml"
+
+
+def git(*args):
+    return subprocess.check_output(
+        ["git", "--no-replace-objects", *args],
+        cwd=catalog.ROOT,
+        env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""},
+        stderr=subprocess.DEVNULL,
+        timeout=20,
+    )
+
+
+def revision(ref):
+    return (
+        git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
+        .decode()
+        .strip()
+    )
+
+
+def read_tree(rev):
+    entries = {}
+    for row in git("ls-tree", "-rz", rev, "--", "files").split(b"\0")[:-1]:
+        meta, name = row.decode().split("\t", 1)
+        path = name.removeprefix("files")
+        if (
+            not meta.startswith(("100644 blob ", "100755 blob "))
+            or not re.fullmatch(r"/[a-zA-Z0-9_.@/-]+", path)
+            or path in catalog.PRIVATE
+        ):
+            raise ValueError("Unsafe managed path")
+        entries[path] = {
+            "mode": catalog.EXECUTABLE.get(path, "0644"),
+            "sha256": hashlib.sha256(git("show", rev + ":" + name)).hexdigest(),
+        }
+    code = git("show", rev + ":files" + catalog.WORKER)
+    for path, data in catalog.render(entries, code).items():
+        name = path.relative_to(catalog.ROOT).as_posix()
+        if git("show", rev + ":" + name) != data:
+            raise ValueError(f"Stale {name} in {rev[:12]}")
+    return entries
+
+
+def services(raw):
+    root = ElementTree.fromstring(raw)
+    if root.tag != "zone" or root.attrib or (root.text or "").strip():
+        return None
+    names = []
+    for child in root:
+        if len(child) or (child.tail or "").strip():
+            return None
+        if child.tag in ("short", "description") and not child.attrib:
+            continue
+        if (
+            child.tag != "service"
+            or set(child.attrib) != {"name"}
+            or (child.text or "").strip()
+        ):
+            return None
+        names.append(child.attrib["name"])
+    return sorted(names)
+
+
+def probe(entries, zone, expected):
+    import os
+    import stat
+
+    result = ""
+    for name, meta in entries.items():
+        path = Path(name)
+        try:
+            st = path.lstat()
+            if (
+                path.resolve() != path
+                or not stat.S_ISREG(st.st_mode)
+                or st.st_nlink != 1
+                or st.st_uid
+                or st.st_gid
+                or st.st_size >= 2000000
+                or os.listxattr(path)
+                or stat.S_IMODE(st.st_mode) != int(meta["mode"], 8)
+            ):
+                result += "M"
+                continue
+            raw = path.read_bytes()
+            if hashlib.sha256(raw).hexdigest() == meta["sha256"]:
+                result += "="
+            elif name == zone and expected and services(raw) == expected:
+                result += "~"
+            else:
+                result += "D"
+        except (OSError, RuntimeError, ElementTree.ParseError, LookupError, ValueError):
+            result += "?"
+    return result
+
+
+def production():
+    if not sys.stdin.isatty():
+        raise ValueError("Use an interactive terminal for sudo")
+    entries = read_tree(AUDITED)
+    entries.update(
+        {name: {"mode": "0644", "sha256": pin} for name, pin in catalog.PRIVATE.items()}
+    )
+    expected = services(git("show", AUDITED + ":files" + ZONE))
+    code = (
+        "import hashlib,socket,sys\nfrom pathlib import Path\nfrom xml.etree import ElementTree\n"
+        "if socket.gethostname() != 'trashbox': sys.exit(1)\n"
+        + inspect.getsource(services)
+        + inspect.getsource(probe)
+        + f"print('\\nR14S', probe({entries!r},{ZONE!r},{expected!r}))"
+    )
+    command = shlex.join(
+        ["sudo", "-p", "SUDO\n", "--", "/usr/bin/python3", "-IB", "-c", code]
+    )
+    ssh = [
+        "/usr/bin/ssh",
+        "-t",
+        "-F",
+        "/dev/null",
+        "-i",
+        str(Path.home() / ".ssh/key-r14s"),
+        "-oIdentitiesOnly=yes",
+        "-oStrictHostKeyChecking=yes",
+        "-oUpdateHostKeys=no",
+        "-oClearAllForwardings=yes",
+        "-oForwardAgent=no",
+        "-oConnectTimeout=12",
+        "bluew@r14s.ch",
+        command,
+    ]
+    rows = []
+    with subprocess.Popen(ssh, stdout=subprocess.PIPE) as proc:
+        for line in proc.stdout:
+            if line.strip() == b"SUDO":
+                print("sudo password on r14s.ch", file=sys.stderr, flush=True)
+            elif line.startswith(b"R14S "):
+                rows.append(line[5:].strip())
+    if (
+        proc.returncode
+        or len(rows) != 1
+        or len(rows[0]) != len(entries)
+        or not re.fullmatch(rb"[M=D?~]+", rows[0])
+    ):
+        raise ValueError("Production check incomplete")
+    reasons = {
+        "M": "permissions or type",
+        "D": "content",
+        "?": "missing or unreadable",
+        "~": "equivalent firewall rules",
+    }
+    for path, state in zip(entries, rows[0].decode()):
+        if state != "=":
+            print("Live", path, reasons[state])
+    drift = sum(c not in b"=~" for c in rows[0])
+    print(f"Production checked {len(entries)} paths. Differences found {drift}.")
+    return int(bool(drift))
+
+
+def main(args):
+    parser = argparse.ArgumentParser(
+        prog="infra", description=__doc__, allow_abbrev=False
+    )
+    parser.add_argument("action", choices=["status", "diff"])
+    parser.add_argument("--base", default=AUDITED)
+    parser.add_argument("--target", default="HEAD")
+    parser.add_argument(
+        "--production",
+        action="store_true",
+        help="compare the audited baseline with r14s.ch over SSH using sudo",
+    )
+    opts = parser.parse_args(args)
+    try:
+        base, target = revision(opts.base), revision(opts.target)
+        if opts.production and base != AUDITED:
+            raise ValueError("Production requires the audited baseline")
+        before = read_tree(base)
+        after = read_tree(target) if target != base else before
+        print(f"Git {base[:12]} -> {target[:12]} (committed files only)")
+        changed = []
+        for path in sorted(before.keys() | after.keys()):
+            old, new = before.get(path), after.get(path)
+            if old == new:
+                continue
+            kind = "add" if not old else "remove" if not new else "change"
+            labels = [
+                m["mode"] + " " + m["sha256"][:12] if m else "absent"
+                for m in (old, new)
+            ]
+            print(kind, path, " -> ".join(labels))
+            changed.append("files" + path)
+        print(f"Planned changes {len(changed)}.")
+        if changed and opts.action == "diff":
+            text = git(
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-color",
+                base,
+                target,
+                "--",
+                *changed,
+            ).decode()
+            if any(not c.isprintable() and c not in "\n\t" for c in text):
+                raise ValueError("Non-printable diff")
+            print(text, end="")
+        if opts.production:
+            return production()
+        print("Offline. Production was not checked.")
+        return 0
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        ValueError,
+        ElementTree.ParseError,
+    ) as exc:
+        print(
+            (
+                str(exc)
+                if type(exc) is ValueError
+                else "Cannot verify Git revisions or inventory."
+            ),
+            file=sys.stderr,
+        )
+        return 2

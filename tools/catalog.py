@@ -51,9 +51,12 @@ def encoded(data):
 
 
 def generated():
-    entries = inventory()
+    return render(inventory(), (FILES / WORKER[1:]).read_bytes())
+
+
+def render(entries, original):
+    entries = entries.copy()
     base, worker = (FILES / name[1:] for name in (BASE, WORKER))
-    original = worker.read_bytes()
     # Hash the checker with just its embedded manifest digest zeroed.
     pattern = rb'(?m)^MANIFEST_SHA = "[0-9a-f]{64}"$'
     blank, count = re.subn(pattern, b'MANIFEST_SHA = "' + b"0" * 64 + b'"', original)
@@ -76,8 +79,11 @@ def reviewed():
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--refresh"]:
-        for path, data in generated().items():
+        outputs = generated()
+        for path in outputs:
             require(path.is_file() and path.resolve() == path, "Expected regular file")
+            require(path.stat().st_nlink == 1, "Linked output file")
+        for path, data in outputs.items():
             if path.read_bytes() != data:
                 path.write_bytes(data)
     elif sys.argv[1:]:
