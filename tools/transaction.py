@@ -3,6 +3,7 @@
 import fcntl
 import json
 import os
+import re
 import socket
 import stat
 import subprocess
@@ -10,6 +11,7 @@ import sys
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Literal, NotRequired, TypedDict
 
 FILES = (
     "/usr/local/lib/r14s-health.py",
@@ -131,15 +133,66 @@ def apply(source, target):
     need(current() == target, "File verification failed")
 
 
-def receipt():
+class Receipt(TypedDict):
+    before: dict[str, str]
+    after: dict[str, str]
+    revision: str
+    boot: str
+    timer: NotRequired[str]
+
+
+def unique_fields(pairs):
+    fields = dict(pairs)
+    need(len(fields) == len(pairs), "Duplicate rollback field")
+    return fields
+
+
+def receipt() -> Receipt | None:
     try:
-        return json.loads(RECEIPT.read_bytes())
+        data = json.loads(RECEIPT.read_bytes(), object_pairs_hook=unique_fields)
     except FileNotFoundError:
-        return {}
+        return None
+    except ValueError as exc:
+        raise RuntimeError("Invalid rollback JSON") from exc
+    need(
+        isinstance(data, dict)
+        and Receipt.__required_keys__ <= data.keys() <= Receipt.__annotations__.keys(),
+        "Invalid rollback fields",
+    )
+    need(
+        isinstance(data["revision"], str)
+        and re.fullmatch(r"lab|[0-9a-f]{40}", data["revision"]),
+        "Invalid rollback revision",
+    )
+    need(
+        isinstance(data["boot"], str)
+        and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", data["boot"]),
+        "Invalid rollback boot ID",
+    )
+    if "timer" in data:
+        need(
+            isinstance(data["timer"], str)
+            and re.fullmatch(r"r14s-undo-[0-9a-f]{24}", data["timer"]),
+            "Invalid rollback timer",
+        )
+    for image in (data["before"], data["after"]):
+        need(
+            isinstance(image, dict)
+            and image.keys() == set(FILES)
+            and all(
+                isinstance(value, str)
+                and len(value) % 2 == 0
+                and re.fullmatch(r"[0-9a-f]*", value)
+                for value in image.values()
+            ),
+            "Invalid rollback files",
+        )
+    return data
 
 
-def armed():
-    return bool(receipt().get("timer"))
+def armed() -> bool:
+    record = receipt()
+    return record is not None and "timer" in record
 
 
 def save(record):
@@ -268,7 +321,7 @@ def cancel(unit):
     )
 
 
-def unpack(record, key):
+def unpack(record: Receipt, key: Literal["before", "after"]) -> dict[str, bytes]:
     return {name: bytes.fromhex(record[key][name]) for name in FILES}
 
 
@@ -281,7 +334,7 @@ def restore(record):
 def undo(unit):
     with locked():
         record = receipt()
-        if not record.get("timer"):
+        if record is None or "timer" not in record:
             return
         if unit == "boot" and record["boot"] != BOOT_ID.read_text().strip():
             restore(record)
@@ -348,7 +401,11 @@ def deploy(
     try:
         verify()
         with locked():
-            need(receipt().get("timer") == unit, "Deployment timed out or rolled back")
+            pending = receipt()
+            need(
+                pending and pending.get("timer") == unit,
+                "Deployment timed out or rolled back",
+            )
             need(current() == after, "Files changed during verification")
             del record["timer"]
             save(record)

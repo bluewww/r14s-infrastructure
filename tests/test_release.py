@@ -88,6 +88,7 @@ class Release(unittest.TestCase):
         after = {key: b"new" for key in transaction.FILES}
         data = {"revision": observe.RELEASE, "engine": "helper"}
         saved = {
+            "boot": "1636cc48-4561-4da2-8908-349e4e165270",
             "revision": observe.RELEASE,
             "before": {key: value.hex() for key, value in before.items()},
             "after": {key: value.hex() for key, value in after.items()},

@@ -106,8 +106,10 @@ def disconnect(before):
             while not ready.exists() and time.monotonic() < end:
                 tx.need(client.poll() is None, "Remote deployment exited early")
                 time.sleep(0.1)
-            tx.need(ready.exists() and tx.armed(), "No pending SSH deployment")
-            unit = tx.receipt()["timer"]
+            pending = tx.receipt()
+            if not ready.exists() or not pending or not pending.get("timer"):
+                raise RuntimeError("No pending SSH deployment")
+            unit = pending["timer"]
             tx.need(tx.current() == FILES, "No change before disconnect")
         finally:
             client.kill()

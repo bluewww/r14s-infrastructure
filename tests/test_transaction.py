@@ -77,6 +77,39 @@ class Transactions(unittest.TestCase):
         self.assertFalse(self.record.exists())
         self.assertFalse(tx.rollback())
 
+    def test_invalid_receipts_stop_before_rollback(self):
+        self.files.update(self.after)
+        saved = self.expected()
+        invalid_records = [
+            b"{",
+            b"null",
+            b"{}",
+            b"[]",
+            json.dumps(saved).replace("{", '{"boot": "duplicate",', 1).encode(),
+        ]
+        for change in (
+            {"timer": None},
+            {"timer": ""},
+            {"timer": "other.timer"},
+            {"boot": ""},
+            {"revision": 42},
+            {"extra": True},
+            {"before": {}},
+            {"after": None},
+            {"before": {**saved["before"], "/other": "00"}},
+            {"before": {**saved["before"], tx.FILES[0]: "abc"}},
+            {"after": {**saved["after"], tx.FILES[0]: "zz"}},
+        ):
+            invalid_records.append(json.dumps({**saved, **change}).encode())
+        for invalid in invalid_records:
+            with self.subTest(invalid=invalid):
+                self.record.write_bytes(invalid)
+                with self.assertRaises(RuntimeError):
+                    tx.rollback()
+                self.assertEqual(self.record.read_bytes(), invalid)
+                self.assertEqual(self.files, self.after)
+                self.timer.assert_not_called()
+
     def test_failed_verification_restores_originals(self):
         with self.assertRaisesRegex(RuntimeError, "verification failed"):
             self.deploy(Mock(side_effect=RuntimeError("verification failed")))
