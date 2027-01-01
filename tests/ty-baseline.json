@@ -72,20 +72,6 @@
         "endColumn": 54,
         "lineCount": 1
       }
-    ],
-    "tools/transport.py": [
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 59,
-        "endColumn": 68,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 42,
-        "endColumn": 51,
-        "lineCount": 1
-      }
     ]
   }
 }

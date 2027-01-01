@@ -87,11 +87,12 @@ def session(source, *args):
 
 def smtp(port, senders):
     ctx = ssl.create_default_context()
-    options = {"local_hostname": "r14s.ch", "timeout": 6}
     if port == 465:
-        client = smtplib.SMTP_SSL(HOST, port, context=ctx, **options)
+        client = smtplib.SMTP_SSL(
+            HOST, port, context=ctx, local_hostname="r14s.ch", timeout=6
+        )
     else:
-        client = smtplib.SMTP(HOST, port, **options)
+        client = smtplib.SMTP(HOST, port, local_hostname="r14s.ch", timeout=6)
     with client:
         if port != 465:
             require(
