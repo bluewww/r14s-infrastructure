@@ -1,0 +1,16 @@
+#!/bin/bash
+set -eu -o pipefail
+export LC_ALL=C.UTF-8
+/opt/verify-guest "$1"
+cd /opt/rebuild
+export ANSIBLE_HOME="$PWD/.ansible" ANSIBLE_CONFIG="$PWD/ansible.cfg"
+umask 077
+for play in playbooks/*.yml; do
+    /opt/controller/bin/ansible-playbook --syntax-check "$play"
+done
+/opt/controller/bin/ansible-playbook playbooks/provision.yml
+while read -r pkg; do
+    [[ $(dpkg-query -W -f='${db:Status-Status}' "$pkg") == installed ]]
+done </opt/packages
+echo "All $(wc -l </opt/packages) direct dependencies installed."
+/usr/bin/python3 -IB tools/recover.py guard

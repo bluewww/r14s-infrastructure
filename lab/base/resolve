@@ -1,0 +1,28 @@
+#!/bin/bash
+set -euo pipefail
+[[ $(hostname) == r14s-lab && $(ls /sys/class/net) == lo && -f /mnt/index/requirements.txt ]]
+export LC_ALL=C DEBIAN_FRONTEND=noninteractive
+install -d /opt/mirror
+cp -a /mnt/index/apt/. /opt/mirror/
+chmod -R a+rX /opt/mirror
+cat >/etc/apt/sources.list <<'APT'
+deb [by-hash=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] file:/opt/mirror/debian bookworm main
+deb [by-hash=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] file:/opt/mirror/debian-security bookworm-security main
+APT
+cat >/etc/apt/apt.conf.d/98-lab-mirror <<'APT'
+Acquire::Languages "none";
+Acquire::Retries "0";
+APT
+apt-get -q --error-on=any update
+mapfile -t packages < /mnt/index/packages
+for kind in upgrade recovery; do
+  if [[ $kind == upgrade ]]; then
+    picks=(--with-new-pkgs upgrade)
+  else
+    picks=(install "${packages[@]}")
+  fi
+  apt-get -qq --yes --no-remove --no-install-recommends --print-uris "${picks[@]}" >"/root/$kind.uris"
+  echo "START-$kind"
+  grep "^'file:" "/root/$kind.uris"
+  echo "END-$kind"
+done

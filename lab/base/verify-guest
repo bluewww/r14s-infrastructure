@@ -1,0 +1,57 @@
+#!/bin/bash
+# Run on the clean offline guest. Optionally pass the host's current Unix time.
+set -euo pipefail
+export LC_ALL=C
+cd /opt/rebuild
+/usr/bin/python3 -IB tools/recover.py guard
+/usr/bin/python3 -IB -c 'import apt, sys; sys.exit(sys.version_info[:2] != (3, 11))'
+/opt/controller/bin/python -IB - "${1:-}" <<'PY'
+import grp, os, pwd, subprocess, sys, time
+from importlib.metadata import version
+from pathlib import Path
+
+import ansible.release
+import yaml
+
+def need(ok, msg):
+    if not ok:
+        sys.exit(msg)
+
+need(sys.version_info[:2] == (3, 13), "Wrong controller Python")
+for line in Path("requirements.txt").read_text().splitlines():
+    package, pin = line.split("==")
+    need(version(package) == pin, "Wrong controller package " + package)
+
+tz = "America/New_York"
+need(Path("/etc/localtime").read_bytes() == Path("/usr/share/zoneinfo", tz).read_bytes(),
+     "Wrong guest timezone")
+if sys.argv[1]:
+    need(abs(time.time() - int(sys.argv[1])) < 120, "Guest clock differs from host")
+
+need(not Path("/proc/net/route").read_text().splitlines()[1:], "Unexpected IPv4 route")
+for path in Path("/proc/net").glob("tcp*"):
+    need(not any(row.split()[3] == "0A" for row in path.read_text().splitlines()[1:]),
+         "Unexpected TCP listener")
+
+users, groups = pwd.getpwall(), grp.getgrall()
+specs = yaml.safe_load(Path("vars/bootstrap.yml").read_text())["recovery_accounts"]
+for name, spec in specs.items():
+    need(not any(u.pw_name == name or u.pw_uid == spec["uid"] or
+                 u.pw_gid == spec["gid"] for u in users), "Reserved account in use " + name)
+    need(not any(g.gr_name == name or g.gr_gid == spec["gid"] for g in groups),
+         "Reserved group in use " + name)
+need(all(row.split(":")[1].startswith(("!", "*"))
+         for row in Path("/etc/shadow").read_text().splitlines()), "Unlocked password")
+console = subprocess.check_output(
+    ["systemctl", "show", "--property=ExecStart", "--value", "serial-getty@ttyS0.service"],
+    text=True)
+need("--autologin root " in console, "Missing private serial console")
+for item in ("/root/.ssh/authorized_keys", "/usr/sbin/sshd", "/usr/sbin/exim4",
+             "/usr/bin/etckeeper", "/home/bluew", "/home/dmarc",
+             "/srv/r14s-recovery/full", "/srv/r14s-recovery/mail"):
+    need(not os.path.lexists(item), "Unexpected checkpoint file " + item)
+need(not list(Path("/etc/ssh").glob("ssh_host_*")), "Stale SSH host keys")
+print("Guest guard and catalog passed. Loopback only, no TCP listeners or IPv4 routes.")
+print(f"Reserved IDs free, passwords locked, serial console configured. {tz}, {time.strftime('%FT%TZ', time.gmtime())}")
+print(f"System Python 3.11 with apt. Controller Python 3.13, Ansible {ansible.release.__version__}. All pins match.")
+PY

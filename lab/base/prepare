@@ -1,0 +1,40 @@
+#!/bin/bash
+set -euo pipefail
+[[ $(hostname) == r14s-lab && $(ls /sys/class/net) == lo && -s /mnt/kit/debs ]]
+export LC_ALL=C DEBIAN_FRONTEND=noninteractive
+umask 022
+while read -r digest rel filename; do
+    target="/opt/mirror/$rel"
+    install -D -m 0644 "/mnt/pool/$rel" "$target"
+    printf '%s  %s\n' "$digest" "$target" | sha256sum -c --quiet -
+done < /mnt/kit/debs
+cache() {
+    while read -r digest rel filename; do
+        [[ /opt/mirror/$rel -ef /var/cache/apt/archives/$filename ]] || ln -f "/opt/mirror/$rel" "/var/cache/apt/archives/$filename"
+    done < /mnt/kit/debs
+}
+cache
+echo "Debian archives checked: $(wc -l < /mnt/kit/debs)"
+apt-get -qy --no-download --no-remove --no-install-recommends --with-new-pkgs upgrade
+cache
+apt-get -qy --no-download --no-remove --no-install-recommends install python3-apt ca-certificates iproute2 tzdata
+cache
+systemctl mask --now cron.service
+systemctl mask apt-daily.timer apt-daily-upgrade.timer
+printf 'APT::Get::Download "false";\n' > /etc/apt/apt.conf.d/99-r14s-lab-offline
+install -d -m 700 /opt/rebuild /opt/python /opt/wheels
+tar --no-same-owner -xf /mnt/kit/python.tar -C /opt/python
+tar --no-same-owner -xf /mnt/kit/rebuild.tar -C /opt/rebuild
+cp -a /mnt/kit/wheels/. /opt/wheels/
+/opt/python/bin/python3.13 -IB -m venv /opt/controller
+/opt/controller/bin/python -IB -m pip --isolated install --disable-pip-version-check --no-cache-dir --no-index --find-links=/opt/wheels --require-hashes -r /opt/wheels/pinned.txt
+/opt/controller/bin/python -IB -m pip --isolated check
+install -m 0700 /mnt/kit/verify-guest /opt/verify-guest
+install -m 0700 /mnt/kit/smoke /opt/smoke
+install -m 0600 /mnt/kit/debs /opt/debs
+install -m 0600 /mnt/kit/packages /opt/packages
+umask 077
+printf 'disposable offline guest\n' > /etc/r14s-recovery-lab
+chmod 0600 /etc/r14s-recovery-lab
+/opt/verify-guest
+sync

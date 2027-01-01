@@ -1,0 +1,18 @@
+set -eu
+grep -qw r14s_lab_install=1 /proc/cmdline || exit 1
+echo r14s-lab > /etc/hostname
+printf '127.0.0.1 localhost\n127.0.1.1 r14s-lab.invalid r14s-lab\n::1 localhost ip6-localhost ip6-loopback\n' > /etc/hosts
+usermod -p '!' root
+d=/etc/systemd/system/serial-getty@ttyS0.service.d
+mkdir -p "$d"
+cat > "$d/console.conf" <<'UNIT'
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin root --noclear --noissue - 115200 vt100
+UNIT
+systemctl enable serial-getty@ttyS0.service
+systemctl mask apt-daily.service apt-daily-upgrade.service apt-daily.timer apt-daily-upgrade.timer
+printf 'export HISTFILE=/dev/null\nset +o history\nexport PS1="lab-console# "\n' >> /root/.bashrc
+mkdir -p /etc/default/grub.d
+printf 'GRUB_TIMEOUT=0\nGRUB_TERMINAL=console\nGRUB_CMDLINE_LINUX="console=ttyS0,115200n8"\n' > /etc/default/grub.d/99-lab.cfg
+update-grub

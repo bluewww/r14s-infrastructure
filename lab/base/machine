@@ -1,0 +1,45 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+export LC_ALL=C
+root="$HOME/.local/share/r14s-lab"
+src="$(dirname "$(realpath "$0")")"
+cd "$root"
+[[ -O . && $EUID != 0 && $(hostname) == sandkasten && $(stat -c %a .) == 700 && $PWD == "$(pwd -P)" ]]
+exec 9>run.lock
+flock -n 9
+mode="${1:?specify the lab stage}"
+disk=build.qcow2
+extra=""
+opts=()
+iso=media/debian-12.15.0-amd64-netinst.iso
+case "$mode" in
+ install)
+  [[ ! -e $disk && ! -L $disk && ! -e checkpoint.qcow2 && ! -L checkpoint.qcow2 ]]
+  (cd media && gpgv --homedir "$root/gpg" --keyring "$root/media/cd.gpg" --status-fd 1 SHA512SUMS.sign SHA512SUMS | grep -F 'VALIDSIG DF9B9C49EAA9298432589D76DA87E80D6294BE9B ' && grep '  debian-12.15.0-amd64-netinst.iso$' SHA512SUMS |sha512sum -c -)
+  d=$(mktemp -d "$root/init.XXXXXX")
+  xorriso -osirrox on -indev "$iso" -extract /install.amd/vmlinuz "$d/vmlinuz" -extract /install.amd/initrd.gz "$d/initrd.gz"
+  cp "$src/lab-console" "$d"
+  secret=$(openssl rand -hex 32 | openssl passwd -6 -stdin)
+  sed "s|@HASH@|$secret|" "$src/preseed.cfg" > "$d/preseed.cfg"
+  (cd "$d" && printf '%s\n' preseed.cfg lab-console | cpio -o -H newc --owner=0:0 |gzip -1) > "$d/seed.gz"
+  cat "$d/initrd.gz" "$d/seed.gz" > "$d/install.gz"
+  qemu-img create -q -f qcow2 "$disk" 24G
+  opts=(-kernel "$d/vmlinuz" -initrd "$d/install.gz" -append 'auto=true r14s_lab_install=1 priority=critical DEBIAN_FRONTEND=text console=ttyS0,115200n8 --- console=ttyS0,115200n8' -cdrom "$iso")
+  ;;
+ resolve|prepare)
+  [[ -f build.qcow2 && ! -L build.qcow2 && ! -e checkpoint.qcow2 ]]
+  disc=index.iso
+  if [[ $mode == prepare ]]; then disc=kit.iso; fi
+  opts=(-cdrom "$disc")
+  ;;
+ verify|smoke)
+  disk=checkpoint.qcow2
+  [[ -f $disk && ! -L $disk && $(stat -c %a "$disk") == 400 ]]
+  sha256sum -c checkpoint.sha256
+  extra=,snapshot=on
+  export TMPDIR="$root"
+  ;;
+ *) exit 2 ;;
+esac
+exec qemu-system-x86_64 -name r14s-lab -no-user-config -nodefaults -machine q35,accel=kvm,dump-guest-core=off,mem-merge=off -cpu host -smp 4 -m 4096 -rtc base=utc -sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny -display none -monitor none -serial stdio -no-reboot -nic none -drive "file=$disk,if=virtio,format=qcow2,discard=unmap$extra" "${opts[@]}"

@@ -1,0 +1,89 @@
+#!/usr/bin/python3 -IB
+"""Use only the private serial console for the lab. Save boot and stage output."""
+
+import base64
+import hashlib
+import os
+import select
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+root = Path.home() / ".local/share/r14s-lab"
+stage = sys.argv[1]
+if stage not in ("resolve", "prepare", "verify", "smoke"):
+    raise SystemExit(2)
+os.chdir(root)
+os.umask(0o077)
+masks = Path(__file__).resolve().parents[2].joinpath("tasks/masks.yml").read_bytes()
+negative = Path(__file__).resolve().with_name("negative.py").read_bytes()
+action = {
+    "resolve": "bash /mnt/index/resolve",
+    "prepare": "bash /mnt/kit/prepare",
+    "verify": (
+        "systemctl is-system-running --wait && "
+        f"echo '{hashlib.sha256(masks).hexdigest()}  /opt/rebuild/tasks/masks.yml' | sha256sum -c - && "
+        f"echo '{base64.b64encode(negative).decode()}' | base64 -d | /opt/controller/bin/python -IB - && "
+        'test -z "$(ip -6 route show default)" && '
+        'test -z "$(ss -H -lutn)" && '
+        "printf 'Verified cached archives: ' && "
+        "awk '{print $1 \"  /var/cache/apt/archives/\" $3}' /opt/debs | sha256sum -c --quiet - && "
+        "wc -l </opt/debs && bash /opt/verify-guest"
+    ),
+    "smoke": "bash /opt/smoke",
+}[stage]
+mount = (
+    "mount -o ro,nosuid,nodev,noexec /dev/sr0 /mnt && "
+    if stage in ("resolve", "prepare")
+    else ""
+)
+deadline = time.monotonic() + 1200
+path = root / "logs" / (stage + ".log")
+if path.exists():
+    path.rename(path.with_suffix(f".{time.time_ns()}.log"))
+with path.open("xb") as log:
+    vm = subprocess.Popen(
+        [Path(__file__).resolve().with_name("machine"), stage],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+
+    def send(cmd):
+        vm.stdin.write(cmd.encode() + b"\n")
+        vm.stdin.flush()
+
+    tail = b""
+    sent = False
+    ok = False
+    try:
+        while time.monotonic() < deadline:
+            if not select.select([vm.stdout], [], [], 10)[0]:
+                if vm.poll() is not None:
+                    break
+                continue
+            data = os.read(vm.stdout.fileno(), 32768)
+            if not data:
+                break
+            log.write(data)
+            log.flush()
+            tail = (tail + data)[-8192:]
+            if b"STAGE-OK" in tail:
+                ok = True
+            if not sent and (b"lab-console# " in tail or b"root@r14s-lab:" in tail):
+                time.sleep(0.35)
+                send("stty -echo; export TERM=dumb; set +o history")
+                send(
+                    f"if {mount}{action} {int(time.time())}; then echo 'STAGE-'OK; else echo 'STAGE-'FAILED; fi; sync; systemctl --no-block start poweroff.target"
+                )
+                sent = True
+        code = vm.wait(timeout=15)
+        if code or not sent or not ok or b"reboot: Power down" not in tail:
+            print(tail.decode(errors="replace")[-1300:])
+            raise SystemExit(f"{stage} failed. See logs/{stage}.log")
+        print(f"{stage} succeeded. Guest powered off.")
+    finally:
+        if vm.poll() is None:
+            vm.terminate()
+            vm.wait(timeout=20)

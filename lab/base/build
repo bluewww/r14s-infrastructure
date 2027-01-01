@@ -1,0 +1,68 @@
+#!/bin/bash
+set -euo pipefail
+export LC_ALL=C
+umask 077
+src=$(dirname "$(realpath "$0")")
+repo=$(realpath "$src/../..")
+root="$HOME/.local/share/r14s-lab"
+controller="$repo/.venv/bin/python"
+
+if [[ $# != 1 || ! $1 =~ ^[[:xdigit:]]{64}$ ]]; then
+    echo 'Usage: lab/base/build SHA256_OF_PYTHON_TAR' >&2
+    exit 2
+fi
+cd "$root"
+[[ $EUID != 0 && $(hostname) == sandkasten && -O . && $(stat -c %a .) == 700 && $root == "$(pwd -P)" ]]
+if [[ -n $(find . -maxdepth 1 -mindepth 1 ! -name media -print -quit) ]]; then
+    echo "Expected a fresh lab with only $root/media. Keeping existing files." >&2
+    exit 1
+fi
+[[ -r /dev/kvm && -w /dev/kvm && -d media && ! -L media ]]
+for input in cd.gpg debkeys/archive.gpg debian-12.15.0-amd64-netinst.iso SHA512SUMS SHA512SUMS.sign python.tar; do
+    [[ -s media/$input ]] || { echo "Missing media/$input" >&2; exit 1; }
+done
+printf '%s  media/python.tar\n' "$1" | sha256sum -c -
+"$controller" -IB -c 'import packaging, sys, yaml; sys.exit(sys.version_info[:2] != (3, 13))'
+git -C "$repo" diff --quiet HEAD -- || { echo 'Commit your changes before building.' >&2; exit 1; }
+
+mkdir gpg logs kit index
+git -C "$repo" archive -o "$root/kit/rebuild.tar" HEAD -- \
+    ansible.cfg catalog.json files inventory.yml playbooks recover requirements.txt tasks tools vars
+cp media/python.tar kit/
+cp "$src/resolve" "$repo/requirements.txt" index/
+"$controller" -IB -c 'import sys,yaml;print(*yaml.safe_load(open(sys.argv[1]))["recovery_packages"],sep="\n")' \
+    "$repo/vars/bootstrap.yml" > index/packages
+
+echo 'Installing Debian in the offline guest. See logs/install.log.'
+timeout 45m "$src/machine" install </dev/null >logs/install.log 2>&1
+for release in debian/dists/bookworm debian-security/dists/bookworm-security; do
+    mkdir -p "apt/$release/main/binary-amd64"
+    for file in InRelease main/binary-amd64/Packages.xz; do
+        curl -qfsS --retry 3 "https://deb.debian.org/$release/$file" -o "apt/$release/$file"
+    done
+done
+
+xorriso -outdev stdio:index.iso -volid R14SLAB -rockridge on -compliance no_emul_toc \
+    -map index /index -map apt /index/apt -commit -end
+"$src/run-stage" resolve
+python3 -IB "$src/archives.py"
+"$controller" -IB "$src/wheels.py" "$repo/requirements.txt"
+cp "$src"/{verify-guest,prepare,smoke} index/packages kit/
+xorriso -outdev stdio:kit.iso -volid R14SLAB -rockridge on -compliance no_emul_toc \
+    -map kit /kit -map pool /pool -commit -end
+"$src/run-stage" prepare
+grep -aq 'Guest guard and catalog passed.' logs/prepare.log
+
+qemu-img check build.qcow2
+qemu-img info --output=json build.qcow2 | python3 -IB -c '
+import json, sys
+d = json.load(sys.stdin)
+if (d["format"] != "qcow2" or d["virtual-size"] != 24*1024**3
+        or "backing-filename" in d or d.get("dirty-flag")):
+    sys.exit("Expected a standalone 24 GiB qcow2")'
+chmod 400 build.qcow2
+mv -n build.qcow2 checkpoint.qcow2
+sha256sum checkpoint.qcow2 > checkpoint.sha256
+"$src/run-stage" verify
+"$src/run-stage" smoke
+sha256sum -c checkpoint.sha256
