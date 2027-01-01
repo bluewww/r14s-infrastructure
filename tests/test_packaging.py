@@ -3,6 +3,7 @@
 import ast
 import base64
 import json
+import runpy
 import shlex
 import subprocess
 import sys
@@ -75,6 +76,19 @@ class Packaging(unittest.TestCase):
             "9772131241cdc28159f9878ed49ff80740823f7c",
             "Review controller changes against the pinned rollback helper",
         )
+
+    def test_guest_rollback_helper(self):
+        drill = runpy.run_path(str(self.tools.parent / "lab/drill"))
+        candidate = upgrade.plan(observe.AUDITED, observe.RELEASE)
+        install = drill["guest_files"]({}, candidate, observe.AUDITED)
+        with tempfile.TemporaryDirectory() as guest:
+            subprocess.run(
+                ["bash", "-eu"], input=install, text=True, cwd=guest, check=True
+            )
+            self.assertEqual(
+                (Path(guest) / "transaction.py").read_bytes(),
+                observe.git("show", ROLLBACK_REVISION + ":tools/transaction.py"),
+            )
 
     def test_release_matches_rehearsal(self):
         candidate = upgrade.plan(observe.AUDITED, observe.revision("HEAD"))

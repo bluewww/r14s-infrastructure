@@ -84,7 +84,7 @@ def restore(disk):
         return info
 
 
-def test(disk, info, candidate, revision):
+def guest_files(info, candidate, revision):
     files = {
         name: (HERE / name).read_text()
         for name in ("compare.py", "client.py", "checks.py", "dns.py")
@@ -101,12 +101,17 @@ def test(disk, info, candidate, revision):
             files[name] = (HERE.parent / "tools" / name).read_text()
         files["rehearse.py"] = (HERE / "rehearse.py").read_text()
         files["candidate.py"] = f"FILES = {candidate!r}\nPATHS = {paths!r}"
+    commands = []
     for name, source in files.items():
         compile(source, name, "exec")
-    install = "\n".join(
-        f"cat >{name} <<'END_FILE'\n{source}\nEND_FILE"
-        for name, source in files.items()
-    )
+        if not source.endswith("\n"):
+            source += "\n"
+        commands.append(f"cat >{name} <<'END_FILE'\n{source}END_FILE")
+    return "\n".join(commands)
+
+
+def test(disk, info, candidate, revision):
+    install = guest_files(info, candidate, revision)
     script = (HERE / "test-guest").read_text().replace("INSERT_FILES", install)
     vm.image("check", disk)
     disk.chmod(0o400)
