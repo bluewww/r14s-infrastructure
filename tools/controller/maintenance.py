@@ -7,6 +7,7 @@ import json
 import os
 import secrets
 import shlex
+import subprocess
 import sys
 import zlib
 
@@ -142,6 +143,30 @@ def check():
     )
 
 
+def check_timer():
+    source = """import socket,subprocess
+if socket.gethostname() != "trashbox":
+    raise SystemExit(1)
+active = subprocess.check_output([
+    "/usr/bin/systemctl","list-units","--no-legend","--plain","--no-pager",
+    "--state=active,activating","r14s-9e-*.timer"
+],timeout=10)
+if active.strip():
+    raise SystemExit(1)
+"""
+    result = subprocess.run(
+        transport.session(source),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=30,
+    )
+    if result.returncode:
+        raise RuntimeError(
+            "Remote command finished. Could not verify timer shutdown over SSH."
+        )
+    print("Confirmed over fresh SSH that no Phase 9E rollback timer remains active.")
+
+
 def main(action, client_test):
     if client_test:
         raise ValueError("The maintenance release uses the automatic alias test")
@@ -154,6 +179,7 @@ def main(action, client_test):
             token,
             True,
         )
+        check_timer()
         return
     if action not in ("verify", "deploy"):
         raise ValueError("Unknown maintenance action")
@@ -161,3 +187,4 @@ def main(action, client_test):
     transport.preflight()
     print("One local alias delivery and cleanup. Keep this terminal open.", flush=True)
     transport.launch(command, token, False)
+    check_timer()

@@ -7,6 +7,7 @@ import io
 import json
 import os
 import shlex
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -56,6 +57,18 @@ class Maintenance(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, "Unreviewed"):
                 maintenance.package(target)
+
+    def test_timer_check_requires_positive_ssh_result(self):
+        with (
+            patch.object(subprocess, "run") as ssh,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            ssh.return_value.returncode = 0
+            maintenance.check_timer()
+            self.assertIn("r14s-9e-*.timer", ssh.call_args.args[0][-1])
+            ssh.return_value.returncode = 1
+            with self.assertRaisesRegex(RuntimeError, "timer shutdown"):
+                maintenance.check_timer()
 
     def test_retired_file_reappears(self):
         with tempfile.TemporaryDirectory() as tmp:
