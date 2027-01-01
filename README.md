@@ -16,4 +16,4 @@ After a commit, run `python3 -IB workstation/recovery.py kit` and
 ## Review a change
 
 Run `./infra diff` to compare commits offline. Run `./infra test` to test
-a report update and rollback in the isolated VM. See [the workflow](docs/changes.md).
+a report update and rollback in the isolated VM. See [how to deploy and undo the update](docs/changes.md).
