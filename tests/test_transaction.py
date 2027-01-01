@@ -1,0 +1,106 @@
+"""Exercise saved transactions with temporary files and a simulated timer."""
+
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import nullcontext
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools import observe, transaction as tx
+
+
+class Transactions(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.boot = root / "boot_id"
+        self.boot.write_text("1636cc48-4561-4da2-8908-349e4e165270\n")
+        self.record = root / "transaction.json"
+        self.before = {p: b"old\x00" for p in tx.FILES}
+        self.after = {p: b"new\xff" for p in tx.FILES}
+        self.files = self.before.copy()
+        self.timer = Mock()
+        self.enterContext(patch.object(tx.subprocess, "run", self.timer))
+        self.enterContext(
+            patch.multiple(
+                tx,
+                ROOT=root,
+                BOOT_ID=self.boot,
+                RECEIPT=self.record,
+                locked=nullcontext,
+                install_boot=Mock(),
+                read=self.files.__getitem__,
+                write=self.write,
+            )
+        )
+
+    def write(self, path, data, mode):
+        if path == self.record:
+            self.assertEqual(mode, 0o600)
+            path.write_bytes(data)
+        else:
+            self.assertIn(str(path), tx.FILES)
+            self.files[str(path)] = data
+
+    def expected(self):
+        return {
+            "before": {p: "6f6c6400" for p in tx.FILES},
+            "after": {p: "6e6577ff" for p in tx.FILES},
+            "revision": observe.RELEASE,
+            "boot": self.boot.read_text().strip(),
+        }
+
+    def deploy(self, verify):
+        return tx.deploy(self.before, self.after, verify, revision=observe.RELEASE)
+
+    def test_confirm_retry_and_manual_rollback(self):
+        def verify():
+            self.assertTrue(tx.armed())
+            self.assertEqual(self.files, self.after)
+            timer = json.loads(self.record.read_bytes())["timer"]
+            self.assertRegex(timer, r"^r14s-undo-[0-9a-f]{24}$")
+            self.assertIn("--unit=" + timer, self.timer.call_args.args[0])
+            self.assertEqual(
+                self.record.read_bytes(),
+                json.dumps({**self.expected(), "timer": timer}).encode(),
+            )
+
+        self.assertFalse(tx.rollback())
+        self.assertTrue(self.deploy(verify))
+        self.assertFalse(tx.armed())
+        self.assertEqual(self.record.read_bytes(), json.dumps(self.expected()).encode())
+        self.assertFalse(self.deploy(lambda: self.fail("verified twice")))
+        self.assertTrue(tx.rollback())
+        self.assertEqual(self.files, self.before)
+        self.assertFalse(self.record.exists())
+        self.assertFalse(tx.rollback())
+
+    def test_failed_verification_restores_originals(self):
+        with self.assertRaisesRegex(RuntimeError, "verification failed"):
+            self.deploy(Mock(side_effect=RuntimeError("verification failed")))
+        self.assertEqual(self.files, self.before)
+        self.assertFalse(self.record.exists())
+
+    def test_timer_and_boot(self):
+        timer = "r14s-undo-" + "a" * 24
+        saved = {**self.expected(), "timer": timer}
+        for reason in ("timer", "reboot"):
+            with self.subTest(reason=reason):
+                self.files.update(self.after)
+                self.record.write_text(json.dumps(saved))
+                tx.undo("boot")
+                tx.undo("r14s-undo-" + "b" * 24)
+                self.assertEqual(self.files, self.after)
+                if reason == "reboot":
+                    self.boot.write_text("0a36ca1f-73db-4004-897b-95b14099bf03\n")
+                    tx.undo("boot")
+                else:
+                    tx.undo(timer)
+                self.assertEqual(self.files, self.before)
+                self.assertFalse(self.record.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

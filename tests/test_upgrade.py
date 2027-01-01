@@ -44,6 +44,16 @@ class Plan(unittest.TestCase):
         )
         return observe.revision("HEAD")
 
+    def test_render_keeps_proposed_hashes(self):
+        self.report.write_text("count = 2\n")
+        proposed = catalog.inventory()
+        rendered = catalog.render(proposed, self.worker.read_bytes())
+        self.assertEqual(proposed, catalog.inventory())
+        self.assertNotEqual(
+            rendered[catalog.ROOT / "catalog.json"],
+            (catalog.ROOT / "catalog.json").read_bytes(),
+        )
+
     def test_committed_report(self):
         self.report.write_text("count = 2\n")
         expected = self.report.read_bytes()
