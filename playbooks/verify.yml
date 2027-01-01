@@ -10,6 +10,13 @@
   tasks:
     - ansible.builtin.import_tasks: ../tasks/lab.yml
     - ansible.builtin.import_tasks: ../tasks/masks.yml
+    - name: Prepare the runtime directory for sshd configuration checks
+      ansible.builtin.file:
+        path: /run/sshd
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
     - name: Compare recovered bytes, permissions, mail, aliases, keys and service configuration
       ansible.builtin.command:
         argv: [/usr/bin/python3, -IB, "{{ playbook_dir }}/../tools/recover.py", verify]

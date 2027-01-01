@@ -8,8 +8,6 @@ report() { echo "RESULT $*"; }
 stage=boot
 trap 'report "Failure in $stage at line $LINENO"' ERR
 cd /opt/rebuild
-export ANSIBLE_HOME="$PWD/.ansible" ANSIBLE_CONFIG="$PWD/ansible.cfg"
-export ANSIBLE_NOCOLOR=True
 guard() {
     [[ $(ls /sys/class/net) == lo ]]
     [[ -z $(ss -H -lutn) && -z $(ip route show default) && -z $(ip -6 route show default) ]]
@@ -21,7 +19,6 @@ guard
 [[ $(blockdev --getsize64 /dev/vdb) == MEDIA_SIZE ]]
 [[ ! -e /srv/r14s-recovery && ! -L /srv/r14s-recovery ]]
 swapoff -a
-install -d -m 755 /run/sshd
 report "Guest isolated. Transfer disk read-only. Mail services stopped."
 
 stage=extract
