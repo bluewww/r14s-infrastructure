@@ -88,7 +88,11 @@ def main(args):
         from tools.controller import observe
 
         try:
-            base = observe.reporting().audited if opts.base is None else opts.base
+            base = opts.base
+            if base is None:
+                report = observe.reporting()
+                unchanged = observe.read_tree("HEAD") == observe.read_tree(report.approved)
+                base = report.audited if unchanged else report.approved
         except (OSError, ValueError, subprocess.SubprocessError):
             sys.exit("Cannot read the committed reporting release")
         cmd = ["./lab/drill", "--upgrade-from", base]

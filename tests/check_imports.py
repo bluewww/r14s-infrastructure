@@ -21,6 +21,7 @@ ALLOWED = {
         "workstation.replica",
     ),
     "lab/guest": (),
+    "lab/guest/monitoring.py": ("transaction", "changes"),
     "lab/guest/rehearse.py": ("candidate", "live", "localmail", "transaction"),
     "lab/base": (),
     "lab/base/negative.py": ("yaml",),

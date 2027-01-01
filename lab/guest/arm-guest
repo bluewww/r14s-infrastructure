@@ -12,4 +12,4 @@ systemctl is-system-running --wait >/dev/null
 mkdir -m700 /run/drill
 cd /run/drill
 INSERT_FILES
-python3 -IB rehearse.py INSERT_STAGE
+python3 -IB INSERT_STAGE

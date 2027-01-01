@@ -77,10 +77,71 @@ def restore(disk):
         return info
 
 
+UNITS = "/etc/systemd/system/"
+LIB = "/usr/local/lib/"
+RETIRED = {
+    UNITS + "bluew-disk-check.timer",
+    UNITS + "bluew-disk-check.service",
+    UNITS + "bluew-disk-check.service.d/60-r14s.conf",
+    UNITS + "bluew-disk-check.service.d/90-unprivileged.conf",
+    UNITS + "r14s-health.service.d/70-checksums.conf",
+    "/usr/local/bin/bluew-disk-alert.sh",
+    LIB + "r14s-checksums.py",
+}
+UPDATED = {
+    UNITS + "r14s-health.service",
+    UNITS + "r14s-kernel-check.service",
+    UNITS + "r14s-monitor-host.service",
+    LIB + "r14s-health.py",
+    LIB + "r14s-monitor/check.py",
+    LIB + "r14s-7b.py",
+    LIB + "r14s-7b-baseline.json",
+}
+
+
+def monitoring_files(base, target):
+    from tools.controller import observe
+
+    old, new = observe.read_tree(base), observe.read_tree(target)
+    changed = {p for p in old.keys() & new.keys() if old[p] != new[p]}
+    vm.need(
+        changed == UPDATED
+        and old.keys() - new.keys() == RETIRED
+        and not new.keys() - old.keys(),
+        "Expected only the monitoring changes",
+    )
+    files = {}
+    for name in sorted(UPDATED | RETIRED):
+        after = None
+        if name in UPDATED:
+            after = observe.git("show", target + ":files" + name)
+            if name.endswith(".py"):
+                compile(after, name, "exec")
+        files[name] = (old[name].sha256, int(old[name].mode, 8), after)
+    return {
+        "disk_fixture.py": (GUEST / "disk_fixture.py").read_text(),
+        "monitoring.py": (GUEST / "monitoring.py").read_text(),
+        "changes.py": f"CHANGES = {files!r}\n",
+        "transaction.py": observe.git(
+            "show", target + ":tools/controller/transaction.py"
+        ).decode(),
+    }
+
+
 def upgrade_files(base, target):
     from tools.controller import deploy, observe, upgrade
 
-    files = deploy.helpers(target, observe.reporting(target))
+    report = observe.reporting(target)
+    files = deploy.helpers(target, report)
+    if base == report.approved and observe.git(
+        "diff",
+        "--name-only",
+        base,
+        target,
+        "--",
+        "files" + UNITS + "bluew-disk-check.timer",
+    ):
+        return monitoring_files(base, target)
     candidate = upgrade.plan(base, target, rehearsal=True)
     paths, files["probe.py"] = observe.probe_source(base)
     files["rehearse.py"] = (GUEST / "rehearse.py").read_text()
@@ -110,6 +171,7 @@ def test(disk, info, update):
     disk.chmod(0o400)
     pin = vm.digest(disk)
     vm.need(script.count("INSERT_CHECK") == 1, "Missing guest test command")
+    runner = "monitoring.py" if "monitoring.py" in update else "rehearse.py"
     cases = (
         (
             "pending-boot",
@@ -122,9 +184,11 @@ def test(disk, info, update):
         if update
         else ("delivery",)
     )
+    if runner == "monitoring.py":
+        cases = ("deploy", "pending-boot", "committed-boot", "timeout")
     try:
         for case in cases:
-            command = "rehearse.py " + case if update else "checks.py"
+            command = runner + " " + case if update else "checks.py"
             trial = script.replace("INSERT_CHECK", command)
             target = disk
             if case.endswith("-boot"):
@@ -133,7 +197,7 @@ def test(disk, info, update):
                     "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", disk, target
                 )
                 arm = (GUEST / "arm-guest").read_text()
-                arm = arm.replace("INSERT_STAGE", "arm-" + case).replace(
+                arm = arm.replace("INSERT_STAGE", runner + " arm-" + case).replace(
                     "INSERT_FILES", install
                 )
                 vm.run(target, "arm-" + case, arm.encode())
@@ -147,7 +211,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
     group.add_argument(
-        "--upgrade-from", metavar="COMMIT", help="rehearse a reporting update to HEAD"
+        "--upgrade-from", metavar="COMMIT", help="rehearse an update to HEAD"
     )
     group.add_argument(
         "--provision-only",
