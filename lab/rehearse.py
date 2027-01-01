@@ -1,10 +1,13 @@
 """Exercise one update path per temporary boot of the restored VM."""
 
+import io
 import os
+import re
 import runpy
 import subprocess
 import sys
 import time
+from contextlib import redirect_stdout
 from pathlib import Path
 
 HERE = Path("/run/drill")
@@ -49,15 +52,6 @@ def candidate():
         list(parser("host postfix/master[7]: fatal: test")) == ["postfix_fatal"],
         "Postfix master check failed",
     )
-
-
-class Rejected(Exception):
-    pass
-
-
-def reject():
-    candidate()
-    raise Rejected()
 
 
 def wait_for_disconnect():
@@ -125,6 +119,34 @@ def disconnect(before):
     )
     tx.need(journal.strip(), "No watchdog service log")
     say("Dropped the SSH connection. Independent systemd timer restored the originals.")
+
+
+def check_client():
+    class Client(io.StringIO):
+        def write(self, text):
+            subject = re.search(r"^Subject  (r14s-9c-[0-9a-f]{16})$", text, re.M)
+            if subject:
+                subprocess.run(
+                    [
+                        "ip",
+                        "netns",
+                        "exec",
+                        "peer",
+                        sys.executable,
+                        "-IB",
+                        "client.py",
+                        subject[1],
+                    ],
+                    check=True,
+                    timeout=45,
+                )
+            return super().write(text)
+
+    with redirect_stdout(Client()):
+        live.verify_mail(
+            dict(client_test=True, mail=(HERE / "aliascheck.py").read_text())
+        )
+    say("Client test verified a fresh IMAP login and authenticated alias delivery.")
 
 
 def check_delivery_cleanup(data):
@@ -202,13 +224,18 @@ def run(case):
             observe(FILES)
             recovery(True)
             delivery()
+            check_client()
             check_delivery_cleanup(data)
             recovery(True)
 
         tx.need(tx.deploy(before, FILES, verify), "No update applied")
         recovery(False)
         stamps = [Path(p).stat().st_ino for p in tx.FILES]
-        tx.need(not tx.deploy(before, FILES, reject), "Retry repeated update")
+
+        def unexpected_probe():
+            raise RuntimeError("Retry requested another test message")
+
+        tx.need(not tx.deploy(before, FILES, unexpected_probe), "Retry repeated update")
         tx.need(
             stamps == [Path(p).stat().st_ino for p in tx.FILES], "Retry rewrote files"
         )
@@ -221,10 +248,19 @@ def run(case):
             tx.need(tx.rollback() and not tx.rollback(), "Manual rollback failed")
             say("Manual rollback restored the originals. Second rollback did nothing.")
         elif case == "failure":
+
+            def reject():
+                candidate()
+                recovery(True)
+                wrong = {**before, tx.FILES[0]: b"wrong original"}
+                live.verify_rollback(tx, data, wrong, FILES, pending=True)
+
             try:
                 tx.deploy(before, FILES, reject)
-            except Rejected:
-                say("Rejected the installed update during verification.")
+            except RuntimeError as exc:
+                if str(exc) != "Saved rollback material differs from this release":
+                    raise
+                say("Wrong expected rollback copy prevented confirmation.")
             else:
                 raise RuntimeError("Failed verification was accepted")
         elif case == "disconnect":

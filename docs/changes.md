@@ -36,9 +36,10 @@ Each case boots a separate snapshot of the restored disk.
 
 1. Boot again before confirmation and check automatic recovery.
 2. Boot again after confirmation and undo the update manually.
-3. Install the change, verify delivery while rollback is armed and repeat the update.
+3. Test both mail checks while rollback is armed. Compare all Inbox UIDs
+   before and after automatic cleanup. Repeat the update without sending mail.
 4. Apply the change and roll it back twice.
-5. Reject the installed change during verification.
+5. Check that a rollback file mismatch prevents confirmation.
 6. Drop the SSH client before confirmation and wait for automatic recovery.
 
 Each boot checks SSH, sender aliases, inbound delivery and the other
@@ -72,15 +73,23 @@ Only the report files from `fd3faeb` can go live. The update counts fatal
 errors from the Postfix master process. It leaves mail and SSH settings alone.
 The command checks services, backups and aliases before installation.
 
-Wait for the test subject. Quit and reopen your mail client. Within six
-minutes, send one message from `balasr@r14s.ch` to `bluew@r14s.ch`.
-Use the exact subject and leave the message in INBOX. The installer checks
-the authenticated submission, matching Inbox headers and a fresh TLS IMAP
-login. Keep the terminal open until it confirms the update.
+Keep the terminal open until the command finishes. No mail client is needed.
+For a new update, the server sends one local message from `balasr@r14s.ch`
+to `bluew@r14s.ch`. It checks the Inbox copy and DKIM header, removes only
+that copy and checks that it is gone. If the message is missing or ambiguous,
+the update fails without deleting mail. A delayed copy may arrive later.
+
+Local delivery skips SMTP and IMAP login. To test both with your own client,
+add `--client-test`. Reopen your client when prompted and send the message
+shown within six minutes. Leave it in INBOX. This mode keeps your message.
+
+The command checks the saved files, recovery helper, boot service and
+rollback timer. Repeating a confirmed update checks recovery and public
+services again without sending mail.
 
 ## Undo the reporting update
 
-If verification fails, the installer restores the files. If the session
+If a check fails before confirmation, the installer restores the files. If the session
 dies, a separate timer restores them within about 20 minutes of installation.
 On a new boot, `r14s-deploy-recover.service` checks for an interrupted
 update before the reporting jobs. A confirmed update survives reboot.

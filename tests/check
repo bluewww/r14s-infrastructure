@@ -13,6 +13,7 @@ python3 -IB tests/test_sources.py
 python3 -IB tests/test_observe.py
 python3 -IB tests/test_transport.py
 python3 -IB tests/test_aliascheck.py
+python3 -IB tests/test_localmail.py
 python3 -IB tests/test_release.py
 python3 -IB tests/test_upgrade.py
 python3 -IB tests/test_lab.py

@@ -486,6 +486,14 @@ try:
         ),
         "client routing",
     )
+    if len(sys.argv) == 2:
+        subject = sys.argv[1]
+        check(re.fullmatch(r"r14s-9c-[0-9a-f]{16}", subject), "client test subject")
+        alias = "balasr@" + domain
+        with imap(993), smtp(587) as client:
+            client.login("bluew", password)
+            client.sendmail(alias, [primary], message(subject, alias, primary))
+        sys.exit(0)
     with Listener((peer, 25), Sink) as sink:
         threading.Thread(target=sink.serve_forever, daemon=True).start()
         access()
