@@ -23,6 +23,7 @@ def main(args):
     test.add_argument("--base", default=observe.AUDITED, help="trusted starting commit")
     for name, description in (
         ("deploy", "install the reviewed reporting change on r14s.ch"),
+        ("verify", "test local mail and rollback readiness on the confirmed release"),
         ("rollback", "restore the saved report files on r14s.ch"),
     ):
         command = commands.add_parser(name, help=description, allow_abbrev=False)
@@ -34,11 +35,11 @@ def main(args):
                 help="wait for a message from your mail client instead of the local test",
             )
     opts = parser.parse_args(args)
-    if opts.action in ("deploy", "rollback"):
+    if opts.action in ("deploy", "verify", "rollback"):
         from tools import deploy
 
         try:
-            deploy.main(opts.action == "rollback", getattr(opts, "client_test", False))
+            deploy.main(opts.action, getattr(opts, "client_test", False))
         except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
             sys.exit(
                 str(exc)

@@ -87,6 +87,14 @@ The command checks the saved files, recovery helper, boot service and
 rollback timer. Repeating a confirmed update checks recovery and public
 services again without sending mail.
 
+## Test the installed release
+
+Run `./infra verify --production` to repeat the automatic mail test without
+deploying. It requires a confirmed release and a valid rollback record.
+It checks both before and after the test. It also checks SSH and public
+ports and prints recent delivery counts. It never starts a rollback timer
+or applies the saved files.
+
 ## Undo the reporting update
 
 If a check fails before confirmation, the installer restores the files. If the session

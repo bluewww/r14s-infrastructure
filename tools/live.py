@@ -74,6 +74,7 @@ def check(tx, files, updated):
         "Verified 73 paths, services, queue, firewall, DKIM, 15 aliases and four senders.",
         flush=True,
     )
+    return report
 
 
 def confirm(token):
@@ -205,6 +206,33 @@ def verify_mail(data):
         mail.verify_local()
 
 
+def verify_installed(tx, data, before, after, token):
+    require(not data["client_test"], "Expected automatic mail test")
+    require(tx.ROOT.is_dir(), "Missing rollback directory")
+    verify_rollback(tx, data, before, after, pending=False)
+    saved = tx.RECEIPT.read_bytes()
+    report = check(tx, after, True)
+    counts = report.mail_logs()
+    print(
+        "Previous seven days of available logs. "
+        f"Authenticated submissions {counts.get('authenticated_submissions', 0)}, "
+        f"remote acceptances {counts.get('remote_recipient_sent', 0)}, "
+        f"local deliveries {counts.get('local_recipient_sent', 0)}.",
+        flush=True,
+    )
+    if counts.get("short_logs") or counts.get("partial_logs"):
+        print("Some log history is incomplete.", flush=True)
+    verify_mail(data)
+    confirm(token)
+    check(tx, after, True)
+    verify_rollback(tx, data, before, after, pending=False)
+    require(tx.RECEIPT.read_bytes() == saved, "Rollback record changed during test")
+    print(
+        "Verification passed. Installed files and rollback record unchanged.",
+        flush=True,
+    )
+
+
 def main(data, token):
     os.environ.update(PATH="/usr/sbin:/usr/bin:/sbin:/bin", LC_ALL="C")
     os.umask(0o077)
@@ -222,6 +250,9 @@ def main(data, token):
     require(set(before) == set(after) == set(tx.FILES), "Wrong update scope")
     updated = tx.current() == after
     quiet()
+    if data["verify_only"]:
+        require(updated, "Expected the confirmed reporting update")
+        return verify_installed(tx, data, before, after, token)
     check(tx, after if updated else before, updated)
     for kind in ("backup", "host"):
         run("systemctl", "start", "r14s-monitor-" + kind + "-test.service", timeout=115)
