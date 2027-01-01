@@ -41,14 +41,10 @@ def read_tree(rev):
     for row in git("ls-tree", "-rz", rev, "--", "files").split(b"\0")[:-1]:
         meta, name = row.decode().split("\t", 1)
         path = name.removeprefix("files")
-        if (
-            not meta.startswith(("100644 blob ", "100755 blob "))
-            or not re.fullmatch(r"/[a-zA-Z0-9_.@/-]+", path)
-            or path in catalog.PRIVATE
-        ):
+        if not meta.startswith(("100644 blob ", "100755 blob ")):
             raise ValueError("Unsafe managed path")
         entries[path] = {
-            "mode": catalog.EXECUTABLE.get(path, "0644"),
+            "mode": catalog.managed_mode(path),
             "sha256": hashlib.sha256(git("show", rev + ":" + name)).hexdigest(),
         }
     code = git("show", rev + ":files" + catalog.WORKER)

@@ -5,6 +5,7 @@ import json
 import re
 import stat
 import sys
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,6 +22,17 @@ EXECUTABLE = {
     "/etc/letsencrypt/renewal-hooks/deploy/r14s-mta-sts": "0755",
     "/etc/letsencrypt/renewal-hooks/deploy/r14s-mail": "0755",
 }
+PRIVATE_DIRS = {
+    ".ssh", "Mail", "secrets", "full", "mail", "archive", "live", "accounts", "dkim",
+    ".git", ".venv", ".ansible", "__pycache__",
+}
+PRIVATE_NAMES = (
+    "shadow", "gshadow", "authorized_keys", "ssh_host_*key*", "virtual", "aliases",
+    "login_maps.pcre", "s3.json", "device.json", "restic-password", "password",
+    "52unattended-upgrades-local", "*.sieve", "*.svbin", "*.retry", "*.log", "*.url",
+    "*.pem", "*.key", "*.private", ".env*", "*.vault", "*.tar*", "*.zip", "*.gpg",
+    "*.age", "*.deb", "*.qcow2", "*.img", "*.eml", "*.db", "*.sqlite*",
+)
 
 
 def require(ok, message):
@@ -33,7 +45,21 @@ def digest(path):
         return hashlib.file_digest(src, "sha256").hexdigest()
 
 
+def managed_mode(name: str) -> str:
+    parts = name.split("/")[1:]
+    require(
+        re.fullmatch(r"(?:/[a-zA-Z0-9_.@-]+)+", name)
+        and name not in PRIVATE
+        and not PRIVATE_DIRS.intersection(parts[:-1])
+        and all(part not in (".", "..") for part in parts)
+        and not any(fnmatchcase(part, pat) for part in parts for pat in PRIVATE_NAMES),
+        "Unsafe managed path",
+    )
+    return EXECUTABLE.get(name, "0644")
+
+
 def inventory():
+    require(FILES.resolve() == FILES, "Unexpected link at files/")
     entries = {}
     for file in sorted(FILES.rglob("*")):
         mode = file.lstat().st_mode
@@ -41,8 +67,7 @@ def inventory():
             continue
         require(stat.S_ISREG(mode), "Unexpected link or special file")
         key = "/" + file.relative_to(FILES).as_posix()
-        require(key not in PRIVATE, "Private file under files/")
-        entries[key] = {"mode": EXECUTABLE.get(key, "0644"), "sha256": digest(file)}
+        entries[key] = {"mode": managed_mode(key), "sha256": digest(file)}
     return entries
 
 

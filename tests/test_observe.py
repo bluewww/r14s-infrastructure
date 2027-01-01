@@ -57,6 +57,35 @@ class Comparison(unittest.TestCase):
             rc = observe.main(list(args))
         return rc, out.getvalue()
 
+    def test_managed_paths(self):
+        for name in (
+            "etc/example copy.conf",
+            "etc/example.key",
+            "etc/aliases",
+            "etc/postfix/virtual",
+            "etc/letsencrypt/live/example/cert",
+            "home/user/.ssh/config",
+            "etc/apt/apt.conf.d/52unattended-upgrades-local",
+        ):
+            with self.subTest(name=name):
+                path = self.files / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("fixture")
+                with self.assertRaises(ValueError):
+                    catalog.generated()
+                observe.git("add", "-f", "--", "files/" + name)
+                tree = observe.git("write-tree").decode().strip()
+                with self.assertRaisesRegex(ValueError, "managed path"):
+                    observe.read_tree(tree)
+                path.unlink()
+                observe.git("add", "-u")
+
+    def test_linked_tree(self):
+        moved = self.files.rename(self.root / "moved")
+        self.files.symlink_to(moved)
+        with self.assertRaises(ValueError):
+            catalog.inventory()
+
     def test_git_preview(self):
         self.zone.write_text('<zone><service name="imap"/></zone>\n')
         rc, summary = self.call("status")
