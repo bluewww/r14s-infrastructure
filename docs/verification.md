@@ -25,6 +25,11 @@ changes on the second run. The tests reject remote inventories, active
 network interfaces, altered snapshots, linked disks and partial Maildirs.
 Install `qemu-img` to include the disk tests.
 
+[GitHub Actions](../.github/workflows/check.yml) runs the same command on
+pushes and pull requests. The hosted runner fetches Git history and installs
+dependencies first. It then runs the checks as a regular user in a separate
+network namespace. The job needs no deployment credentials or backup access.
+
 ## Check a restore
 
 Run [the offline drill](../lab/README.md). Use these checks again before
