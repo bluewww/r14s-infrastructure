@@ -94,8 +94,8 @@ def test(disk, info, candidate, revision):
         from tools import observe
 
         paths, files["probe.py"] = observe.probe_source(revision, "r14s-lab")
-        for name in ("transaction.py", "rehearse.py"):
-            files[name] = (HERE / name).read_text()
+        files["transaction.py"] = (HERE.parent / "tools/transaction.py").read_text()
+        files["rehearse.py"] = (HERE / "rehearse.py").read_text()
         files["candidate.py"] = f"FILES = {candidate!r}\nPATHS = {paths!r}"
     for name, source in files.items():
         compile(source, name, "exec")
@@ -109,13 +109,34 @@ def test(disk, info, candidate, revision):
     pin = vm.digest(disk)
     vm.need(script.count("INSERT_CHECK") == 1, "Missing guest test command")
     cases = (
-        ("deploy", "rollback", "failure", "disconnect") if candidate else ("delivery",)
+        (
+            "pending-boot",
+            "committed-boot",
+            "deploy",
+            "rollback",
+            "failure",
+            "disconnect",
+        )
+        if candidate
+        else ("delivery",)
     )
     try:
         for case in cases:
             command = "rehearse.py " + case if candidate else "checks.py"
             trial = script.replace("INSERT_CHECK", command)
-            vm.run(disk, case, trial.encode(), temporary=True)
+            target = disk
+            if case.endswith("-boot"):
+                target = disk.with_name(case + ".qcow2")
+                vm.image(
+                    "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", disk, target
+                )
+                arm = (HERE / "arm-guest").read_text()
+                arm = arm.replace("INSERT_STAGE", "arm-" + case).replace(
+                    "INSERT_FILES", install
+                )
+                vm.run(target, "arm-" + case, arm.encode())
+                target.chmod(0o400)
+            vm.run(target, case, trial.encode(), temporary=True)
     finally:
         vm.need(vm.digest(disk) == pin, "Restored disk changed during testing")
 

@@ -1,0 +1,15 @@
+#!/bin/bash
+set -eEuo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8
+umask 077
+exec 2>/dev/null
+echo
+trap 'echo "RESULT Reboot preparation stopped at line $LINENO"' ERR
+[[ $(hostname) == r14s-lab && $(id -u) == 0 && $(ls /sys/class/net) == lo ]]
+[[ ! -e /dev/vdb && ! -e /dev/sr0 && ! -e /srv/r14s-recovery ]]
+systemctl is-system-running --wait >/dev/null
+(cd /opt/rebuild && python3 -IB tools/recover.py guard)
+mkdir -m700 /run/drill
+cd /run/drill
+INSERT_FILES
+python3 -IB rehearse.py INSERT_STAGE

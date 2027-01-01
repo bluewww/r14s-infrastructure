@@ -42,6 +42,11 @@ def delivery():
 def candidate():
     tx.need(tx.armed(), "Rollback was not armed")
     installed(FILES)
+    parser = runpy.run_path("/usr/local/lib/r14s-health.py")["events"]
+    tx.need(
+        list(parser("host postfix/master[7]: fatal: test")) == ["postfix_fatal"],
+        "Postfix master check failed",
+    )
 
 
 class Rejected(Exception):
@@ -124,6 +129,39 @@ def run(case):
     tx.guard()
     before = {p: Path("/opt/rebuild/files" + p).read_bytes() for p in tx.FILES}
     tx.need(before != FILES, "A real file change is required")
+    if case.startswith("arm-"):
+        installed(before)
+
+        def poweroff():
+            candidate()
+            tx.write(tx.ROOT / "previous-boot", tx.BOOT_ID.read_bytes(), 0o600)
+            if case == "arm-pending-boot":
+                say("Update is pending. Powering down without confirmation.")
+                os._exit(0)
+
+        tx.need(tx.deploy(before, FILES, poweroff), "Expected update before reboot")
+        tx.need(not tx.armed(), "Unexpected pending update")
+        say("Committed the update before shutdown.")
+        return
+
+    if case.endswith("-boot"):
+        tx.need(
+            (tx.ROOT / "previous-boot").read_bytes() != tx.BOOT_ID.read_bytes(),
+            "Boot ID unchanged",
+        )
+        tx.need(not tx.armed(), "Recovery still pending after boot")
+        if case == "committed-boot":
+            installed(FILES)
+            tx.need(tx.rollback(), "Manual rollback after reboot failed")
+            say("Confirmed change survived reboot. Manual rollback succeeded.")
+        else:
+            tx.need(not tx.receipt(), "Unconfirmed change survived reboot")
+            say("Boot service restored the unconfirmed change before login.")
+        installed(before)
+        observe(())
+        delivery()
+        return
+
     installed(before)
     if case == "child":
         tx.deploy(before, FILES, wait_for_disconnect, seconds=12)
