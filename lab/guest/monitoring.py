@@ -152,6 +152,11 @@ def confirm():
 
 
 def health():
+    stamps = Path("/var/lib/apt/periodic")
+    stamps.mkdir(exist_ok=True)
+    for name in ("update-stamp", "unattended-upgrades-stamp"):
+        (stamps / name).touch()
+    say("APT timers are masked. Using fixture timestamps for the collector.")
     system("start", "r14s-health.service")
     report = json.loads(Path("/var/lib/r14s-health/metrics.json").read_bytes())
     check = report["integrity"]
@@ -229,6 +234,7 @@ def run(case):
         if case == "committed-boot":
             installed(True)
             with tx.locked():
+                tx.write(PENDING, b"pending\n", 0o600)
                 restore()
             say("Confirmed update survived reboot. Manual rollback passed.")
         else:
