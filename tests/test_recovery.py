@@ -1,8 +1,10 @@
 import ast
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from xml.etree import ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -133,6 +135,32 @@ class Recovery(unittest.TestCase):
         self.put(self.mail, "/var/lib/dovecot/sieve/default.sieve", "changed")
         with self.assertRaises(ValueError):
             self.plan()
+
+    def test_sieve_repair_and_idempotence(self):
+        source = self.put(self.guest, r.SIEVE)
+        binary = source.with_suffix(".svbin")
+
+        def compile_sieve(tool, src, dest):
+            self.assertEqual((tool, src, dest), ("sievec", str(source), str(binary)))
+            binary.write_bytes(b"compiled")
+            binary.chmod(0o600)
+
+        with (
+            patch.object(r, "ROOT", self.guest),
+            patch.object(r, "command", side_effect=compile_sieve) as compiler,
+        ):
+            owner = (os.getuid(), os.getgid())
+            self.assertTrue(r.compile_sieve(*owner))
+            self.assertEqual(binary.stat().st_mode & 0o7777, 0o640)
+            binary.chmod(0o600)
+            self.assertTrue(r.compile_sieve(*owner))
+            self.assertEqual(binary.stat().st_mode & 0o7777, 0o640)
+            self.assertFalse(r.compile_sieve(*owner))
+            compiler.assert_called_once()
+            binary.unlink()
+            binary.symlink_to(source)
+            with self.assertRaises(ValueError):
+                r.compile_sieve(*owner)
 
     def test_wrong_certificate(self):
         link = self.full / r.LE[1:] / "live" / r.NAMES[0] / "privkey.pem"

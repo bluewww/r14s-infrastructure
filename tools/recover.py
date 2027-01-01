@@ -26,10 +26,12 @@ LE = "/etc/letsencrypt"
 NAMES = ("mail.r14s.ch", "r14s.ch", "mta-sts.r14s.ch")
 DKIM = "/etc/postfix/dkim"
 ALIASES_SHA = "cdd9549f696da5e230112e99c44798e0acf9139c7f8ba095f4f5e75230fba4da"
+SIEVE = "/var/lib/dovecot/sieve/default.sieve"
+BINARY = "/var/lib/dovecot/sieve/default.svbin"
 PRIVATE_FILES = {
     "/etc/aliases": ALIASES_SHA,
     "/etc/apt/apt.conf.d/52unattended-upgrades-local": "73412617c2aef4febe76aafadfbffe43c2647909504e35a2765dd35520b39fee",
-    "/var/lib/dovecot/sieve/default.sieve": "e598b3002af5843f2dcb10ad86ae825f270b31e8efb60b8f7992ea10b40d703b",
+    SIEVE: "e598b3002af5843f2dcb10ad86ae825f270b31e8efb60b8f7992ea10b40d703b",
 }
 SITES = ("default", "mail", "r14s")
 ROOT = Path("/")
@@ -357,19 +359,37 @@ def maps():
         if not db.is_file() or db.stat().st_mtime_ns < Path(name).stat().st_mtime_ns:
             command(*args)
             count += 1
-    sieve = Path("/var/lib/dovecot/sieve/default.sieve")
-    compiled = path_at(ROOT, "/var/lib/dovecot/sieve/default.svbin")
-    if not compiled.is_file() or compiled.stat().st_mtime_ns < sieve.stat().st_mtime_ns:
-        command("sievec", str(sieve), str(compiled))
-        count += 1
-    return count
+    return count + compile_sieve(0, grp.getgrnam("bluew").gr_gid)
+
+
+def compile_sieve(uid, gid):
+    source = path_at(ROOT, SIEVE)
+    binary = path_at(ROOT, BINARY)
+    changed = (
+        not binary.exists() or binary.stat().st_mtime_ns < source.stat().st_mtime_ns
+    )
+    if changed:
+        command("sievec", str(source), str(binary))
+    st = binary.stat()
+    require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1, "Unsafe Sieve binary")
+    if (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) != (uid, gid, 0o640):
+        os.chown(binary, uid, gid)
+        binary.chmod(0o640)
+        return True
+    return changed
 
 
 def verify_guest():
+    binary = path_at(ROOT, BINARY)
+    st = binary.stat()
     require(
-        path_at(ROOT, "/var/lib/dovecot/sieve/default.svbin").is_file(),
-        "Missing Sieve binary",
+        stat.S_ISREG(st.st_mode)
+        and st.st_uid == 0
+        and st.st_gid == grp.getgrnam("bluew").gr_gid
+        and stat.S_IMODE(st.st_mode) == 0o640,
+        "Wrong Sieve binary permissions",
     )
+    command("runuser", "-u", "bluew", "--", "test", "-r", str(binary))
     module = runpy.run_path("/usr/local/lib/r14s-7b.py")
     module["PINS"].update(json.loads(Path(BASE).read_bytes()))
     require(module["alias_check"](), "Alias validation failed")
