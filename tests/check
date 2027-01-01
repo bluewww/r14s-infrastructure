@@ -1,5 +1,5 @@
-#!/bin/sh
-set -eu
+#!/bin/bash
+set -euo pipefail
 cd "$(dirname "$0")/.."
 test "$(id -u)" != 0 || { echo 'Run as a regular user.'; exit 1; }
 export ANSIBLE_HOME="$PWD/.ansible"
@@ -16,6 +16,17 @@ check() {
         exit 1
     fi
 }
+shell_checks() {
+    shellcheck -s sh lab/base/lab-console &&
+        git grep --untracked -IlzE '^#!(/usr)?/bin/(env )?(ba)?sh( |$)' | xargs -0 shellcheck --
+}
+python_sources=(tools lab workstation tests infra lab/drill lab/base/run-stage)
+check 'Ruff' .venv/bin/ruff check "${python_sources[@]}"
+check 'ty' .venv/bin/ty check --baseline tests/ty-baseline.json "${python_sources[@]}"
+check 'ShellCheck' shell_checks
+if [ "${1:-}" = --lint ]; then
+    exit 0
+fi
 check 'Managed files' python3 -IB tools/catalog.py
 check 'Python tests including workstation recovery' python3 -IB -m unittest discover -s tests
 for play in playbooks/*.yml; do
@@ -29,7 +40,7 @@ expect_refusal() {
         echo 'Expected refusal. Check the safety rules.'
         exit 1
     fi
-    printf '%s\n' "$output" | grep -Fq "$expected" || { printf '%s\n' "$output"; exit 1; }
+    grep -Fq "$expected" <<<"$output" || { printf '%s\n' "$output"; exit 1; }
 }
 expect_refusal 'Remote execution is disabled' -i 'localhost,other.invalid,' playbooks/preview.yml
 expect_refusal 'Remote execution is disabled' -e ansible_host=other.invalid playbooks/preview.yml

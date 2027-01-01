@@ -3,14 +3,20 @@
 ## Check the repository
 
 Run these commands as an ordinary user from the repository root.
-Use Python 3.13 for the Ansible controller. The workstation tests use
+Install Python 3.13, Git, GnuPG and ShellCheck. The workstation tests use
 GnuPG and Git with a temporary keyring and synthetic credentials.
 
 ```sh
-uv venv --python python3.13 .venv
-uv pip install --python .venv/bin/python -r requirements.txt
+uv venv --offline --python python3.13 .venv
+uv pip install --offline --python .venv/bin/python -r requirements.txt -r requirements-dev.txt
 ./infra check
 ```
+
+The install uses cached wheels. Recovery uses only `requirements.txt`.
+Run `./infra lint` for Ruff, ty and ShellCheck alone. These check local edits
+without rewriting managed files. The ty baseline records existing diagnostics,
+including the pinned rollback helper. Fix new findings before committing.
+Run the ty command in [tests/check](../tests/check) without `--baseline` to see all findings.
 
 The check discovers `tests/test_*.py` and includes workstation recovery.
 It runs on uncommitted edits without contacting the VPS or opening backups.

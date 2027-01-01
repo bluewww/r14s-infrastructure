@@ -1,0 +1,10 @@
+[tool.ruff]
+target-version = "py311"
+cache-dir = ".venv/ruff-cache"
+
+[tool.ruff.lint]
+select = ["E9", "F", "B006", "B008", "B904", "BLE001"]
+
+[tool.ty.environment]
+python-version = "3.13"
+extra-paths = ["tools", "workstation"]
