@@ -466,15 +466,14 @@ def deploy(
     try:
         verify()
         with locked():
-            active = read_record()
-            need(
-                isinstance(active, Pending) and active.timer == pending.timer,
-                "Deployment timed out or rolled back",
-            )
+            need(read_record() == pending, "Pending transaction changed or expired")
             need(current() == release.after, "Files changed during verification")
             save(Confirmed(release, pending.boot))
     except BaseException:
-        undo(pending.timer)
+        with locked():
+            active = read_record()
+            if isinstance(active, Pending) and active.timer == pending.timer:
+                restore(pending)
         cancel(pending.timer)
         raise
     cancel(pending.timer)

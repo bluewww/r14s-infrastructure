@@ -126,6 +126,31 @@ class Transactions(unittest.TestCase):
         self.assertFalse(self.record.exists())
         self.assertEqual(self.files, self.before)
 
+    def test_changed_receipt_cannot_replace_originals(self):
+        original = self.before.copy()
+
+        def change():
+            data = json.loads(self.record.read_bytes())
+            data["before"][tx.FILES[0]] = "00"
+            self.record.write_text(json.dumps(data))
+            self.before.clear()
+
+        with self.assertRaises(RuntimeError):
+            self.deploy(change)
+        self.assertEqual(self.files, original)
+        self.assertFalse(self.record.exists())
+
+    def test_replaced_timer_keeps_its_own_transaction(self):
+        replacement = {**self.expected(), "timer": "r14s-undo-" + "b" * 24}
+
+        def replace_timer():
+            self.record.write_text(json.dumps(replacement))
+
+        with self.assertRaises(RuntimeError):
+            self.deploy(replace_timer)
+        self.assertEqual(json.loads(self.record.read_bytes()), replacement)
+        self.assertEqual(self.files, self.after)
+
     def test_confirmed_boot_keeps_files(self):
         self.files.update(self.after)
         saved = self.expected()

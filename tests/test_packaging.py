@@ -73,7 +73,7 @@ class Packaging(unittest.TestCase):
     def test_controller_transaction_source(self):
         self.assertEqual(
             observe.git("rev-parse", "HEAD:tools/transaction.py").decode().strip(),
-            "845751cc08b836b0dfa0905848b8be8288e69240",
+            "66ce4b6516dc03effc11949a31c4f7e6c433a729",
             "Review controller changes against the pinned rollback helper",
         )
 
