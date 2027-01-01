@@ -1,5 +1,6 @@
 """Exercise saved transactions with temporary files and a simulated timer."""
 
+import hashlib
 import json
 import sys
 import tempfile
@@ -9,7 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import transaction as tx
+from tools import catalog, live, observe, release, transaction as tx
 
 
 class Transactions(unittest.TestCase):
@@ -22,11 +23,14 @@ class Transactions(unittest.TestCase):
         self.after = {p: b"new\xff" for p in tx.FILES}
         self.files = self.before.copy()
         self.timer = Mock()
-        self.enterContext(patch.object(tx.subprocess, "run", self.timer))
+        self.simulate(tx)
+
+    def simulate(self, module):
         self.enterContext(
             patch.multiple(
-                tx,
-                ROOT=root,
+                module,
+                subprocess=Mock(run=self.timer),
+                ROOT=self.record.parent,
                 BOOT_ID=self.boot,
                 RECEIPT=self.record,
                 locked=nullcontext,
@@ -76,6 +80,34 @@ class Transactions(unittest.TestCase):
         self.assertEqual(self.files, self.before)
         self.assertFalse(self.record.exists())
         self.assertFalse(tx.rollback())
+
+    def test_receipt_format_one(self):
+        report = release.parse((catalog.ROOT / release.DEFINITION).read_bytes())
+        source = observe.git("show", report.rollback + ":tools/transaction.py")
+        self.assertEqual(
+            hashlib.sha256(source).hexdigest(), report.helpers["transaction.py"]
+        )
+        helper = live.module("transaction", source.decode())
+        self.assertEqual(helper.FILES, report.paths)
+        self.simulate(helper)
+
+        def round_trip(state: type[tx.Pending] | type[tx.Confirmed]):
+            original = self.record.read_bytes()
+            record = tx.read_record()
+            assert isinstance(record, state)
+            tx.save(record)
+            self.assertEqual(self.record.read_bytes(), original)
+
+        helper.deploy(
+            self.before,
+            self.after,
+            lambda: round_trip(tx.Pending),
+            source=source,
+            revision=report.approved,
+        )
+        round_trip(tx.Confirmed)
+        self.assertTrue(helper.rollback())
+        self.assertEqual(self.files, self.before)
 
     def test_invalid_receipts_stop_before_rollback(self):
         self.files.update(self.after)
