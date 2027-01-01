@@ -1,7 +1,6 @@
 """Restore a stopped Debian 12 guest from its local console."""
 
 import grp
-import json
 import os
 import platform
 import pwd
@@ -17,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from catalog import BASE, FILES, digest, require, reviewed
+from catalog import FILES, digest, require, reviewed
 
 TARGETS = {
     "r14s-lab": (Path("/etc/r14s-recovery-lab"), "disposable offline guest"),
@@ -396,7 +395,7 @@ def verify_guest():
     )
     command("runuser", "-u", "bluew", "--", "test", "-r", str(binary))
     module = runpy.run_path("/usr/local/lib/r14s-7b.py")
-    module["PINS"].update(json.loads(Path(BASE).read_bytes()))
+    module["load_pins"]()
     require(module["alias_check"](), "Alias validation failed")
     for name in ("root", "dmarc"):
         require(

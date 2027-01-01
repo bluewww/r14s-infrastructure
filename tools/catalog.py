@@ -1,18 +1,25 @@
-"""Check the public tree against the reviewed service baseline."""
+"""Build and check the recovery catalog and the server's daily file checks."""
+
 import hashlib
 import json
+import re
 import stat
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ROOT / "files"
 BASE = "/usr/local/lib/r14s-7b-baseline.json"
-BASE_SHA = "217706ffb702db5289815bb30df0e8ab50beb205a5cf657581d86ad1ef1cb7e3"
-PRIVATE = {"/etc/postfix/virtual", "/etc/postfix/login_maps.pcre"}
+WORKER = "/usr/local/lib/r14s-7b.py"
+PRIVATE = {
+    "/etc/postfix/virtual": "76dc466b1ef55ed4e89263a253368689bf985dc3e3bf5c33c169bba67b4791fc",
+    "/etc/postfix/login_maps.pcre": "5bb21e8d6d87e0c497f64281dc74fa4da1b1658a6ba23466f620eb21b42fab67",
+}
 EXECUTABLE = {
     "/usr/local/sbin/r14s-backup": "0700",
     "/usr/local/bin/bluew-disk-alert.sh": "0755",
     "/etc/letsencrypt/renewal-hooks/deploy/r14s-mta-sts": "0755",
+    "/etc/letsencrypt/renewal-hooks/deploy/r14s-mail": "0755",
 }
 
 
@@ -36,20 +43,46 @@ def inventory():
         key = "/" + file.relative_to(FILES).as_posix()
         require(key not in PRIVATE, "Private file under files/")
         entries[key] = {"mode": EXECUTABLE.get(key, "0644"), "sha256": digest(file)}
-    require(entries[BASE]["sha256"] == BASE_SHA, "Unknown Phase 7B baseline")
-    pins = json.loads((FILES / BASE[1:]).read_text())
-    require(len(pins) == 48 and PRIVATE <= pins.keys(), "Incomplete baseline")
-    for name in pins.keys() - PRIVATE:
-        require(entries.get(name, {}).get("sha256") == pins[name], f"Drift at {name}")
-    return entries, {name: pins[name] for name in PRIVATE}
+    return entries
+
+
+def encoded(data):
+    return (json.dumps(data, indent=2, sort_keys=True) + "\n").encode()
+
+
+def generated():
+    entries = inventory()
+    base, worker = (FILES / name[1:] for name in (BASE, WORKER))
+    original = worker.read_bytes()
+    # Hash the checker with just its embedded manifest digest zeroed.
+    pattern = rb'(?m)^MANIFEST_SHA = "[0-9a-f]{64}"$'
+    blank, count = re.subn(pattern, b'MANIFEST_SHA = "' + b"0" * 64 + b'"', original)
+    require(count == 1 and BASE in entries, "Missing manifest or digest")
+    files = {k: v for k, v in entries.items() if k != BASE}
+    files[WORKER] = dict(files[WORKER], sha256=hashlib.sha256(blank).hexdigest())
+    baseline = encoded({"files": files, "maps": PRIVATE})
+    pin = hashlib.sha256(baseline).hexdigest()
+    code = re.sub(pattern, f'MANIFEST_SHA = "{pin}"'.encode(), original)
+    entries[WORKER]["sha256"] = hashlib.sha256(code).hexdigest()
+    entries[BASE]["sha256"] = pin
+    return {worker: code, base: baseline, ROOT / "catalog.json": encoded(entries)}
 
 
 def reviewed():
-    entries, private = inventory()
-    require(entries == json.loads((ROOT / "catalog.json").read_text()), "Catalog drift")
-    return entries, private
+    for path, data in generated().items():
+        require(path.read_bytes() == data, f"Drift at {path.name}")
+    return json.loads((ROOT / "catalog.json").read_bytes()), PRIVATE.copy()
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--refresh"]:
+        for path, data in generated().items():
+            require(path.is_file() and path.resolve() == path, "Expected regular file")
+            if path.read_bytes() != data:
+                path.write_bytes(data)
+    elif sys.argv[1:]:
+        sys.exit("Use catalog.py [--refresh]")
     catalog, confidential = reviewed()
-    print(f"{len(catalog)} reviewed files. {len(confidential)} maps deferred to restore.")
+    print(
+        f"{len(catalog)} reviewed files. {len(confidential)} maps deferred to restore."
+    )

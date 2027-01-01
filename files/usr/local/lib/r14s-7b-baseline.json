@@ -1,1 +1,288 @@
-{"/etc/apt/apt.conf.d/99r14s-reboot": "c7fe43ff3a2ab828f211572d229c265f0a82d2e6e4d4f64d4f287711ddc5c0eb", "/etc/dovecot/dovecot.conf": "4786740500acd223b9ffddb59c8372aff6d999a52876471523d8719e7ef0f565", "/etc/letsencrypt/renewal-hooks/deploy/r14s-mta-sts": "b30ca000a098e19b9bb5da6e880cfb212a321b87fff80a939c4139b971447590", "/etc/nginx/conf.d/r14s-mta-sts.conf": "fcbfbc4fb86d7d4f077dfcba21219eb18b89f23ad13bb8c84406e20a8c27dcc7", "/etc/pam.d/dovecot": "bd9b252300abb5fa0b092c40a5e0c424704920bcc5340edc1ace65d08385a17a", "/etc/postfix/header_checks": "1d9779503633966d6db7900eb888358ca5b7a8e04165c0dbb6a08ed5ba727c94", "/etc/postfix/login_maps.pcre": "5bb21e8d6d87e0c497f64281dc74fa4da1b1658a6ba23466f620eb21b42fab67", "/etc/postfix/main.cf": "c15146f2cc2a2dc665f9c466957d32597024ab2b7665b01296cfb70338e7df35", "/etc/postfix/master.cf": "6ddca78b3b78e20ab04fa9525545a15d635f49c2a9be32f0aa60af1790d86552", "/etc/postfix/virtual": "76dc466b1ef55ed4e89263a253368689bf985dc3e3bf5c33c169bba67b4791fc", "/etc/ssh/sshd_config.d/00-r14s-5a.conf": "883f70c0efeb6f95aeef875cd7493930c0748c3ce45e3ab8250bbd5393090723", "/etc/systemd/system/bluew-disk-check.service": "269b08cc4c355c8bf43c3869e05eaeda924c014096085e05cab85eb90086a7dd", "/etc/systemd/system/bluew-disk-check.service.d/60-r14s.conf": "f056a1749eb666fb7523e0f66cb01c43ac90ac75cad84b21c37115ba645662ad", "/etc/systemd/system/bluew-disk-check.service.d/90-unprivileged.conf": "959dfd0b3c7973a336675c83f46dd06b8b7ceffce3045a070eff6268efc0ba90", "/etc/systemd/system/bluew-disk-check.timer": "5a3ee9e15c715b73ba2d617b4fa21481e1783804995472955f15d4dc637bf45e", "/etc/systemd/system/r14s-backup-check.timer": "5a7f5a70f36fa2e9dc1f6a7cfa3b592f4821be2f359325f631bec1a3b268af52", "/etc/systemd/system/r14s-backup-full.timer": "88be49d09bf9b9825422897df6b0609ed542f784c9aa2311da055f7569ef1096", "/etc/systemd/system/r14s-backup-mail.timer": "86667daf09727a370ef1235d4d1326984e8ad266e157bb7818c9b0e3ba9284da", "/etc/systemd/system/r14s-backup-retention.timer": "af3e096375139ca84feaf1084b4da3def543f5df14cccb04b41713b57b1cb023", "/etc/systemd/system/r14s-backup@.service": "ed4b5df33027ec6a8d9c4705df6e339534f38c2caf376869ec2b728abc2ed2ea", "/etc/systemd/system/r14s-health.service": "76230b9c0f54270365f35d91fe3f4b1cde97dab7c0b630844d30be6a1a715ac2", "/etc/systemd/system/r14s-health.service.d/70-checksums.conf": "8fcb898ad655dde780cc8bbe579854a4acff774719b4cdac5977285c2e624d15", "/etc/systemd/system/r14s-kernel-check.service": "91cee5e443d1ce8986c953f10a8266972ccab5e0e6b244a2248490843a5e5e87", "/etc/systemd/system/r14s-mailreports-scan.service": "819c57cb26ef5476c9bd2a5694a33dea505c3aa1e9e6801823b21dc182bcb94d", "/etc/systemd/system/r14s-mailreports.service": "786300b78ce2eb51fa5ed5628f4a1ca21c131906b8fa9046c97922410333d2b9", "/etc/systemd/system/r14s-mailreports.timer": "4da34a06eec3dfacbdae0d6c5befbd288e20d216bac0a058144d9231117b008f", "/etc/systemd/system/r14s-monitor-backup.service": "979705b6c33773069cb218bc56940e5ff22037306d31f8cb2ce03e5f147ccaea", "/etc/systemd/system/r14s-monitor-backup.timer": "4501211402d9cc727175c4252e74aa5f36e31941662593bc3ba857ce47773626", "/etc/systemd/system/r14s-monitor-host.service": "8cc9ebb040273d2bb8584a4b7bb623c7748fb0763f38203a13092ad632671ac0", "/etc/systemd/system/r14s-monitor-host.timer": "88f3f3873312d3f23dc4e396bef7c45827ddfce8204e04657aa479492ab8112e", "/etc/systemd/system/r14s-restore-check.service": "5fea69dc9d64dbe294a27be998feeccd8051cba0db0654698ac566d5fdb8076c", "/etc/systemd/system/r14s-restore-check.timer": "73c71e04434b02e478445485b93ca475c859d6fd0f4720c9e609f8dbf4436011", "/etc/systemd/system/r14s-review.service": "5e21aeabec69bcade1bd2979661d46f2c1f7e359a6af356c593fe0ee52eebbdb", "/etc/systemd/system/r14s-review.timer": "2841fb6d038c7855dcf4214948a75fcf8858319b8d4cc41a51da6dc235de750c", "/etc/systemd/system/rsnapshot-daily.timer": "41fd3b73dbdaf1543e1afe1723f43924191bfc21c1a7d4bdf2da21f06f2b1da7", "/etc/systemd/system/rsnapshot-weekly.timer": "76d79d7efded4603d110b7997a5c4dbd4dcd9793fe4a70dcf9e67ea1be78c54e", "/etc/systemd/system/rsnapshot-weekly.timer.d/90-stagger.conf": "d9318a8324b0ab02746a211629506f42c30c8a12904ef85c4819036756532bd5", "/etc/systemd/system/rsnapshot@.service": "cce49a0afc3133f8bda174516253eff572e0d0bd4ba095e5c514c2d2c76084e5", "/etc/systemd/system/rsnapshot@daily.service.d/90-order.conf": "05ffd266fd88bbfbc55189ca9e35035d2709c3a2ce6e1d227c95fb7c60e02d42", "/usr/local/bin/bluew-disk-alert.sh": "0184c527bba35da95468299c1fd044083b4a98eea7ec20e5141195ffc16426d4", "/usr/local/lib/r14s-7b-network.py": "6a908f02b6b5248bb894dca72c52c1592427f77ea0b65c210f134dad3386b718", "/usr/local/lib/r14s-7b-repository.py": "7b5ff188e202f4d005bd8b298438e3f3a091a8064c082bd3cbd4afdc4c169207", "/usr/local/lib/r14s-7b.py": "c2cf26c8f91a7501fbe771dd51158684f31c70836e31fe8f21d39ba2419f4f70", "/usr/local/lib/r14s-checksums.py": "19be2224b0adf88f4e98057153554fc24f96c75f9556fbc6a857a63455d4938b", "/usr/local/lib/r14s-health.py": "1174b0cc3c4bbff9282d8cc931a2bd9922e3127530f375437077930c32647815", "/usr/local/lib/r14s-mailreports.py": "2ca835597b5294687251a6b1fb1af715d5096c346006b655a4eb9b7dd689ba91", "/usr/local/lib/r14s-monitor/check.py": "046762379a5b5c67ac816aa099ef57474c061e267b7bef1aa9a34bd2edc74256", "/usr/local/sbin/r14s-backup": "47743d8be60d53a3ed2e8a753acfc71f90a47447b9d6055bfa32c3d9dc82b45a"}
+{
+  "files": {
+    "/etc/apt/apt.conf.d/20auto-upgrades": {
+      "mode": "0644",
+      "sha256": "b81a3a01864d5ed7f8d023f3fa86d65087ad6b85706d399dc229a60b1c784807"
+    },
+    "/etc/apt/apt.conf.d/50unattended-upgrades": {
+      "mode": "0644",
+      "sha256": "3b520a37734f7cdcf797c2e78e48945e2d634c7c49bdb309d8c0faad9453bd81"
+    },
+    "/etc/apt/apt.conf.d/99r14s-reboot": {
+      "mode": "0644",
+      "sha256": "c7fe43ff3a2ab828f211572d229c265f0a82d2e6e4d4f64d4f287711ddc5c0eb"
+    },
+    "/etc/default/opendkim": {
+      "mode": "0644",
+      "sha256": "2bd0a7b63af512b5ea1ef1b31aff856d3b8582080a52172a697e5f2091ebe687"
+    },
+    "/etc/default/spamassassin": {
+      "mode": "0644",
+      "sha256": "9a282ac962c0490a247a222b5d9ad9cce727e38450e29354ae50e3f209e93d07"
+    },
+    "/etc/default/spamd": {
+      "mode": "0644",
+      "sha256": "ae64888ababe2ae8179e36e8f27fff3e19ebf73e19fd5ed6554fcfefa4f84db5"
+    },
+    "/etc/dovecot/dovecot.conf": {
+      "mode": "0644",
+      "sha256": "4786740500acd223b9ffddb59c8372aff6d999a52876471523d8719e7ef0f565"
+    },
+    "/etc/fail2ban/jail.d/emailwiz.local": {
+      "mode": "0644",
+      "sha256": "ab1a671c6401e698ef8daabf2308d90edb62cf321cd46b000a5492b8c02b87d6"
+    },
+    "/etc/firewalld/zones/public.xml": {
+      "mode": "0644",
+      "sha256": "da9f93617e78203e843fe92a86f1a4d28c4df911d605d00a7e0e4ed70bac81f2"
+    },
+    "/etc/letsencrypt/renewal-hooks/deploy/r14s-mail": {
+      "mode": "0755",
+      "sha256": "bf9c36bfd849c1edfa790cd91bb68a25b4bb0d47afb51aaa9e9ea2870df1c2fb"
+    },
+    "/etc/letsencrypt/renewal-hooks/deploy/r14s-mta-sts": {
+      "mode": "0755",
+      "sha256": "b30ca000a098e19b9bb5da6e880cfb212a321b87fff80a939c4139b971447590"
+    },
+    "/etc/mailname": {
+      "mode": "0644",
+      "sha256": "abca8cce990338bfb78b6e842002c045ee109c1a89722ac91558179f378d54fe"
+    },
+    "/etc/needrestart/conf.d/90-r14s.conf": {
+      "mode": "0644",
+      "sha256": "6edad7fa59bd37ac4810ac40d815df8f298dd1dddd58a23332e12dd3305a5e42"
+    },
+    "/etc/nginx/conf.d/r14s-mta-sts.conf": {
+      "mode": "0644",
+      "sha256": "fcbfbc4fb86d7d4f077dfcba21219eb18b89f23ad13bb8c84406e20a8c27dcc7"
+    },
+    "/etc/nginx/nginx.conf": {
+      "mode": "0644",
+      "sha256": "31f066cb78c5d839d6efbb32c185a275f81fec1123537271ecc0bc090b67096b"
+    },
+    "/etc/nginx/sites-available/default": {
+      "mode": "0644",
+      "sha256": "461403e028bb393bfe131d931c3e399637e42e7a761abfc209d1f6faf30230e7"
+    },
+    "/etc/nginx/sites-available/mail": {
+      "mode": "0644",
+      "sha256": "2ec5b646d557bc7d352bf21f73faea25f84485c4d390a427a6543274a1990cfa"
+    },
+    "/etc/nginx/sites-available/r14s": {
+      "mode": "0644",
+      "sha256": "6d0d9e1e21ea09927e3662551f03447294b8db7d6408cf61f5025caa0ca6e9c0"
+    },
+    "/etc/opendkim.conf": {
+      "mode": "0644",
+      "sha256": "ff399a58c907631c9280a71ce71b2acf24a20fe9b4072f25fe7f74ab74ba522c"
+    },
+    "/etc/pam.d/dovecot": {
+      "mode": "0644",
+      "sha256": "bd9b252300abb5fa0b092c40a5e0c424704920bcc5340edc1ace65d08385a17a"
+    },
+    "/etc/postfix/header_checks": {
+      "mode": "0644",
+      "sha256": "1d9779503633966d6db7900eb888358ca5b7a8e04165c0dbb6a08ed5ba727c94"
+    },
+    "/etc/postfix/main.cf": {
+      "mode": "0644",
+      "sha256": "c15146f2cc2a2dc665f9c466957d32597024ab2b7665b01296cfb70338e7df35"
+    },
+    "/etc/postfix/master.cf": {
+      "mode": "0644",
+      "sha256": "6ddca78b3b78e20ab04fa9525545a15d635f49c2a9be32f0aa60af1790d86552"
+    },
+    "/etc/rsnapshot.conf": {
+      "mode": "0644",
+      "sha256": "19696219e520abe128541d2bb8f684468368d15cfe6b32e952f13aa893b91bb6"
+    },
+    "/etc/spamassassin/local.cf": {
+      "mode": "0644",
+      "sha256": "752ec309431bcf43a82b0b1aab02d99c8f32c4a04c4b7f600d2d98c8d6675a5e"
+    },
+    "/etc/ssh/sshd_config": {
+      "mode": "0644",
+      "sha256": "0c16d5f8b7ad9cf61a59d60e13bf36fa99fad2eba6c947d1ef047a4f14c53cc9"
+    },
+    "/etc/ssh/sshd_config.d/00-r14s-5a.conf": {
+      "mode": "0644",
+      "sha256": "883f70c0efeb6f95aeef875cd7493930c0748c3ce45e3ab8250bbd5393090723"
+    },
+    "/etc/sysctl.conf": {
+      "mode": "0644",
+      "sha256": "91f0d31b8af19e1421a699b6323857cd61faeba902fd819c4311202f2a88d0a6"
+    },
+    "/etc/systemd/journald.conf.d/60-r14s.conf": {
+      "mode": "0644",
+      "sha256": "40a9dc09f8c75ef6a32602b62c195d53d91ef38aaef59e225fb78bf7656e1dd6"
+    },
+    "/etc/systemd/system/bluew-disk-check.service": {
+      "mode": "0644",
+      "sha256": "269b08cc4c355c8bf43c3869e05eaeda924c014096085e05cab85eb90086a7dd"
+    },
+    "/etc/systemd/system/bluew-disk-check.service.d/60-r14s.conf": {
+      "mode": "0644",
+      "sha256": "f056a1749eb666fb7523e0f66cb01c43ac90ac75cad84b21c37115ba645662ad"
+    },
+    "/etc/systemd/system/bluew-disk-check.service.d/90-unprivileged.conf": {
+      "mode": "0644",
+      "sha256": "959dfd0b3c7973a336675c83f46dd06b8b7ceffce3045a070eff6268efc0ba90"
+    },
+    "/etc/systemd/system/bluew-disk-check.timer": {
+      "mode": "0644",
+      "sha256": "5a3ee9e15c715b73ba2d617b4fa21481e1783804995472955f15d4dc637bf45e"
+    },
+    "/etc/systemd/system/nginx.service.d/60-r14s.conf": {
+      "mode": "0644",
+      "sha256": "2a5c06aeee9bad080c833fc26c5d702a1f02b383e33640cdc807cd1bb7e031b9"
+    },
+    "/etc/systemd/system/opendkim.service.d/override.conf": {
+      "mode": "0644",
+      "sha256": "7d8acf002c76b5e036ac198b62ff2751dc19b42e077573286e4e6b43648b279f"
+    },
+    "/etc/systemd/system/r14s-backup-check.timer": {
+      "mode": "0644",
+      "sha256": "5a7f5a70f36fa2e9dc1f6a7cfa3b592f4821be2f359325f631bec1a3b268af52"
+    },
+    "/etc/systemd/system/r14s-backup-full.timer": {
+      "mode": "0644",
+      "sha256": "88be49d09bf9b9825422897df6b0609ed542f784c9aa2311da055f7569ef1096"
+    },
+    "/etc/systemd/system/r14s-backup-mail.timer": {
+      "mode": "0644",
+      "sha256": "86667daf09727a370ef1235d4d1326984e8ad266e157bb7818c9b0e3ba9284da"
+    },
+    "/etc/systemd/system/r14s-backup-retention.timer": {
+      "mode": "0644",
+      "sha256": "af3e096375139ca84feaf1084b4da3def543f5df14cccb04b41713b57b1cb023"
+    },
+    "/etc/systemd/system/r14s-backup@.service": {
+      "mode": "0644",
+      "sha256": "ed4b5df33027ec6a8d9c4705df6e339534f38c2caf376869ec2b728abc2ed2ea"
+    },
+    "/etc/systemd/system/r14s-health.service": {
+      "mode": "0644",
+      "sha256": "76230b9c0f54270365f35d91fe3f4b1cde97dab7c0b630844d30be6a1a715ac2"
+    },
+    "/etc/systemd/system/r14s-health.service.d/70-checksums.conf": {
+      "mode": "0644",
+      "sha256": "8fcb898ad655dde780cc8bbe579854a4acff774719b4cdac5977285c2e624d15"
+    },
+    "/etc/systemd/system/r14s-kernel-check.service": {
+      "mode": "0644",
+      "sha256": "91cee5e443d1ce8986c953f10a8266972ccab5e0e6b244a2248490843a5e5e87"
+    },
+    "/etc/systemd/system/r14s-mailreports-scan.service": {
+      "mode": "0644",
+      "sha256": "819c57cb26ef5476c9bd2a5694a33dea505c3aa1e9e6801823b21dc182bcb94d"
+    },
+    "/etc/systemd/system/r14s-mailreports.service": {
+      "mode": "0644",
+      "sha256": "786300b78ce2eb51fa5ed5628f4a1ca21c131906b8fa9046c97922410333d2b9"
+    },
+    "/etc/systemd/system/r14s-mailreports.timer": {
+      "mode": "0644",
+      "sha256": "4da34a06eec3dfacbdae0d6c5befbd288e20d216bac0a058144d9231117b008f"
+    },
+    "/etc/systemd/system/r14s-monitor-backup-test.service": {
+      "mode": "0644",
+      "sha256": "c329d1384de3811096baee707c5732ccb57bc9aaf50c84dfa70ed648974bd782"
+    },
+    "/etc/systemd/system/r14s-monitor-backup.service": {
+      "mode": "0644",
+      "sha256": "979705b6c33773069cb218bc56940e5ff22037306d31f8cb2ce03e5f147ccaea"
+    },
+    "/etc/systemd/system/r14s-monitor-backup.timer": {
+      "mode": "0644",
+      "sha256": "4501211402d9cc727175c4252e74aa5f36e31941662593bc3ba857ce47773626"
+    },
+    "/etc/systemd/system/r14s-monitor-host-test.service": {
+      "mode": "0644",
+      "sha256": "7b8a132d8e4841bf05d623404a5dd52a2817ac23c5bbdee7dac425bbca945c12"
+    },
+    "/etc/systemd/system/r14s-monitor-host.service": {
+      "mode": "0644",
+      "sha256": "8cc9ebb040273d2bb8584a4b7bb623c7748fb0763f38203a13092ad632671ac0"
+    },
+    "/etc/systemd/system/r14s-monitor-host.timer": {
+      "mode": "0644",
+      "sha256": "88f3f3873312d3f23dc4e396bef7c45827ddfce8204e04657aa479492ab8112e"
+    },
+    "/etc/systemd/system/r14s-restore-check.service": {
+      "mode": "0644",
+      "sha256": "5fea69dc9d64dbe294a27be998feeccd8051cba0db0654698ac566d5fdb8076c"
+    },
+    "/etc/systemd/system/r14s-restore-check.timer": {
+      "mode": "0644",
+      "sha256": "73c71e04434b02e478445485b93ca475c859d6fd0f4720c9e609f8dbf4436011"
+    },
+    "/etc/systemd/system/r14s-review.service": {
+      "mode": "0644",
+      "sha256": "5e21aeabec69bcade1bd2979661d46f2c1f7e359a6af356c593fe0ee52eebbdb"
+    },
+    "/etc/systemd/system/r14s-review.timer": {
+      "mode": "0644",
+      "sha256": "2841fb6d038c7855dcf4214948a75fcf8858319b8d4cc41a51da6dc235de750c"
+    },
+    "/etc/systemd/system/rsnapshot-daily.timer": {
+      "mode": "0644",
+      "sha256": "41fd3b73dbdaf1543e1afe1723f43924191bfc21c1a7d4bdf2da21f06f2b1da7"
+    },
+    "/etc/systemd/system/rsnapshot-weekly.timer": {
+      "mode": "0644",
+      "sha256": "76d79d7efded4603d110b7997a5c4dbd4dcd9793fe4a70dcf9e67ea1be78c54e"
+    },
+    "/etc/systemd/system/rsnapshot-weekly.timer.d/90-stagger.conf": {
+      "mode": "0644",
+      "sha256": "d9318a8324b0ab02746a211629506f42c30c8a12904ef85c4819036756532bd5"
+    },
+    "/etc/systemd/system/rsnapshot@.service": {
+      "mode": "0644",
+      "sha256": "cce49a0afc3133f8bda174516253eff572e0d0bd4ba095e5c514c2d2c76084e5"
+    },
+    "/etc/systemd/system/rsnapshot@daily.service.d/90-order.conf": {
+      "mode": "0644",
+      "sha256": "05ffd266fd88bbfbc55189ca9e35035d2709c3a2ce6e1d227c95fb7c60e02d42"
+    },
+    "/usr/local/bin/bluew-disk-alert.sh": {
+      "mode": "0755",
+      "sha256": "0184c527bba35da95468299c1fd044083b4a98eea7ec20e5141195ffc16426d4"
+    },
+    "/usr/local/lib/r14s-7b-network.py": {
+      "mode": "0644",
+      "sha256": "6a908f02b6b5248bb894dca72c52c1592427f77ea0b65c210f134dad3386b718"
+    },
+    "/usr/local/lib/r14s-7b-repository.py": {
+      "mode": "0644",
+      "sha256": "7b5ff188e202f4d005bd8b298438e3f3a091a8064c082bd3cbd4afdc4c169207"
+    },
+    "/usr/local/lib/r14s-7b.py": {
+      "mode": "0644",
+      "sha256": "c3f52a637b88205dae26852714dedc96b8b5ae6768b042ef1dbaa04e3e9aa0e1"
+    },
+    "/usr/local/lib/r14s-checksums.py": {
+      "mode": "0644",
+      "sha256": "19be2224b0adf88f4e98057153554fc24f96c75f9556fbc6a857a63455d4938b"
+    },
+    "/usr/local/lib/r14s-health.py": {
+      "mode": "0644",
+      "sha256": "1174b0cc3c4bbff9282d8cc931a2bd9922e3127530f375437077930c32647815"
+    },
+    "/usr/local/lib/r14s-mailreports.py": {
+      "mode": "0644",
+      "sha256": "2ca835597b5294687251a6b1fb1af715d5096c346006b655a4eb9b7dd689ba91"
+    },
+    "/usr/local/lib/r14s-monitor/check.py": {
+      "mode": "0644",
+      "sha256": "046762379a5b5c67ac816aa099ef57474c061e267b7bef1aa9a34bd2edc74256"
+    },
+    "/usr/local/sbin/r14s-backup": {
+      "mode": "0700",
+      "sha256": "47743d8be60d53a3ed2e8a753acfc71f90a47447b9d6055bfa32c3d9dc82b45a"
+    }
+  },
+  "maps": {
+    "/etc/postfix/login_maps.pcre": "5bb21e8d6d87e0c497f64281dc74fa4da1b1658a6ba23466f620eb21b42fab67",
+    "/etc/postfix/virtual": "76dc466b1ef55ed4e89263a253368689bf985dc3e3bf5c33c169bba67b4791fc"
+  }
+}

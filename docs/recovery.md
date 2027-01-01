@@ -107,7 +107,7 @@ Review the old `vmail` account and any local maildrop rules separately.
 3. Restore complete Certbot lineages and ACME state or reissue certificates
    for `r14s.ch`, `mail.r14s.ch` and `mta-sts.r14s.ch`. The restored active
    certificate files alone cannot renew. Verify service configuration,
-   renewal and reload hooks. Compare the DKIM key with the published
+   [renewal and reload hooks](verification.md#check-renewal-after-restoring-certbot). Compare the DKIM key with the published
    `mail._domainkey.r14s.ch` record. Rotate exposed credentials. Coordinate
    any S3 key replacement with Typ24.
 4. Export the Infomaniak zone and note TTLs. Check TCP 25 in both directions,

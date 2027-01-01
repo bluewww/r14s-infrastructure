@@ -11,6 +11,7 @@ import stat
 import subprocess
 import time
 from pathlib import Path
+from xml.etree import ElementTree
 
 unavailable = set()
 
@@ -156,38 +157,36 @@ def ssh():
 
 
 def renewal():
-    info = {}
+    from configobj import ConfigObj
+
     root = Path("/etc/letsencrypt")
-    for n in ("r14s.ch", "mail.r14s.ch", "mta-sts.r14s.ch"):
-        conf = root / "renewal" / (n + ".conf")
-        if not safe_file(conf):
-            unavailable.add("renewal-" + n)
-            continue
-        lines = conf.read_text(errors="replace").splitlines()
-        hook = " ".join(
-            l.lower() for l in lines if re.match(r"^\s*(deploy_hook|renew_hook)\s*=", l)
-        )
-        info[n] = {
-            "webroot": any(
-                re.match(r"^authenticator\s*=\s*webroot\s*$", l) for l in lines
-            ),
-            "nginx_plugin": any(
-                re.match(r"^authenticator\s*=\s*nginx\s*$", l) for l in lines
-            ),
-            "postfix_hook": "postfix" in hook,
-            "dovecot_hook": "dovecot" in hook,
-            "sts_hook": "r14s-mta-sts" in hook,
-        }
-    hook = root / "renewal-hooks/deploy/r14s-mta-sts"
-    info["sts_dedicated_nginx_hook"] = (
-        safe_file(hook)
-        and os.access(hook, os.X_OK)
-        and all(
-            v in hook.read_text()
-            for v in ["RENEWED_LINEAGE", "mta-sts.r14s.ch", "reload nginx"]
-        )
-    )
-    return info
+    deploy = root / "renewal-hooks/deploy"
+    cli = root / "cli.ini"
+    if not safe_file(cli) or re.search(
+        r"(?mi)^\s*(?:(?:pre|post|renew|deploy)[_-]hook|(?:no[_-])?directory[_-]hooks)\s*(?:=|$)",
+        cli.read_text(),
+    ):
+        return False
+    if {p.name for p in deploy.iterdir() if os.access(p, os.X_OK)} != {
+        "r14s-mail", "r14s-mta-sts"
+    }:
+        return False
+    for host, auth, hook in (
+        ("mail.r14s.ch", "nginx", "r14s-mail"),
+        ("r14s.ch", "nginx", None),
+        ("mta-sts.r14s.ch", "webroot", "r14s-mta-sts"),
+    ):
+        conf = root / "renewal" / (host + ".conf")
+        if not safe_file(conf) or conf.resolve() != conf:
+            return False
+        params = ConfigObj(str(conf), interpolation=False, file_error=True)["renewalparams"]
+        expected = {"renew_hook": str(deploy / hook)} if hook else {}
+        hooks = {k: v for k, v in params.items() if k.endswith(("_hook", "-hook"))}
+        if params.get("authenticator") != auth or hooks != expected:
+            return False
+        if hook and not matches(deploy / hook, PINS[str(deploy / hook)]):
+            return False
+    return True
 
 
 DOMAIN = "r14s.ch"
@@ -260,13 +259,73 @@ def dkim():
     }
 
 
+ZONE = "/etc/firewalld/zones/public.xml"
+WORKER = "/usr/local/lib/r14s-7b.py"
+MANIFEST_SHA = "03b40b92347a6547998cd176b04a4bced37970c1cd7a63c194ef46aeda271b32"
+MODES = {}
+
+
+def equivalent_zone(raw):
+    try:
+        zone = ElementTree.fromstring(raw)
+    except (ElementTree.ParseError, ValueError, LookupError):
+        return False
+    names = []
+    if zone.tag != "zone" or zone.attrib or (zone.text or "").strip():
+        return False
+    for child in zone:
+        if len(child) or (child.tail or "").strip():
+            return False
+        if child.tag in ("short", "description") and not child.attrib:
+            continue
+        if (child.tag != "service" or set(child.attrib) != {"name"}
+                or (child.text or "").strip()):
+            return False
+        names.append(child.attrib["name"])
+    return sorted(names) == EXPECTED["Firewall"]["permanent"]["services"]
+
+
 def matches(path, pin):
-    return (
-        path.resolve() == path
-        and safe_file(path)
-        and path.stat().st_size < 2000000
-        and hashlib.sha256(path.read_bytes()).hexdigest() == pin
-    )
+    try:
+        if path.resolve() != path or not safe_file(path):
+            return False
+        st = path.stat()
+        name = str(path)
+        if st.st_size >= 2000000:
+            return False
+        if name in MODES and (st.st_gid or stat.S_IMODE(st.st_mode) != MODES[name]):
+            return False
+        raw = path.read_bytes()
+        if name == ZONE:
+            return equivalent_zone(raw)
+        if name == WORKER:
+            marker = f'MANIFEST_SHA = "{MANIFEST_SHA}"'.encode()
+            if raw.count(marker) != 1:
+                return False
+            raw = raw.replace(marker, b'MANIFEST_SHA = "' + b"0" * 64 + b'"')
+        return hashlib.sha256(raw).hexdigest() == pin
+    except (RuntimeError, OSError):
+        return False
+
+
+def load_pins():
+    if not safe_file(MANIFEST) or MANIFEST.resolve() != MANIFEST:
+        raise ValueError("Unsafe manifest")
+    st = MANIFEST.stat()
+    if st.st_size > 262144 or st.st_gid or stat.S_IMODE(st.st_mode) != 0o644:
+        raise ValueError("Unexpected manifest permissions or size")
+    raw = MANIFEST.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != MANIFEST_SHA:
+        raise ValueError("Manifest changed")
+    data = json.loads(raw)
+    PINS.clear()
+    MODES.clear()
+    PINS.update(data["maps"])
+    for name, entry in data["files"].items():
+        PINS[name] = entry["sha256"]
+        MODES[name] = int(entry["mode"], 8)
+    PINS[str(MANIFEST)] = MANIFEST_SHA
+    MODES[str(MANIFEST)] = 0o644
 
 
 def baseline():
@@ -413,7 +472,7 @@ def mail_size():
 
 
 
-EXPECTED={'Firewall': {'nft': {'forward_hooks': 1, 'input_hooks': 1, 'nat_rules': 0, 'pcp_port_in_accept_rule': False, 'public_input_chain': True, 'simple_tcp_accepts': [22, 25, 80, 143, 443, 465, 587, 993]}, 'permanent': {'additional_services': 0, 'direct_rules': 0, 'forwarding': False, 'masquerade': False, 'other_openings': {'forward-ports': False, 'protocols': False, 'source-ports': False, 'sources': False}, 'policies': 1, 'rich_rule_count': 0, 'services': ['dhcpv6-client', 'http', 'https', 'imap', 'imaps', 'smtp', 'smtp-submission', 'smtps', 'ssh'], 'simple_ports': [], 'target_default': True}, 'runtime': {'active_nonpublic': 0, 'additional_services': 0, 'default_public': True, 'direct_rules': 0, 'forwarding': False, 'masquerade': False, 'other_openings': {'forward-ports': False, 'protocols': False, 'source-ports': False, 'sources': False}, 'policies': 1, 'rich_rule_count': 0, 'services': ['dhcpv6-client', 'http', 'https', 'imap', 'imaps', 'smtp', 'smtp-submission', 'smtps', 'ssh'], 'simple_ports': [], 'target_default': True}}, 'SSH': {'allowagentforwarding': 'no', 'allowstreamlocalforwarding': 'local', 'allowtcpforwarding': 'no', 'disableforwarding': 'no', 'gatewayports': 'no', 'kbdinteractiveauthentication': 'no', 'match_blocks': 0, 'maxauthtries': '6', 'passwordauthentication': 'no', 'permitlisten': 'any', 'permitopen': 'any', 'permitrootlogin': 'no', 'permittunnel': 'no', 'pubkeyauthentication': 'yes', 'x11forwarding': 'no'}, 'Mail and ports': {'auth_mechanisms': 'plain login', 'disable_plaintext_auth': 'yes', 'mail_tls_only_auth': True, 'non_loopback_tcp': [22, 25, 80, 143, 443, 465, 587, 993], 'non_loopback_udp': [], 'passdb_drivers': 1, 'passdb_pam': True, 'postfix_sender_map': True, 'ssl': 'required', 'ssl_min_protocol': 'TLSv1.2', 'userdb_drivers': 1, 'userdb_pam': False, 'virtual_db_not_older': True}, 'Renewal hooks': {'mail.r14s.ch': {'dovecot_hook': True, 'nginx_plugin': True, 'postfix_hook': True, 'sts_hook': False, 'webroot': False}, 'mta-sts.r14s.ch': {'dovecot_hook': False, 'nginx_plugin': False, 'postfix_hook': False, 'sts_hook': True, 'webroot': True}, 'r14s.ch': {'dovecot_hook': True, 'nginx_plugin': True, 'postfix_hook': True, 'sts_hook': False, 'webroot': False}, 'sts_dedicated_nginx_hook': True}}
+EXPECTED={'Firewall': {'nft': {'forward_hooks': 1, 'input_hooks': 1, 'nat_rules': 0, 'pcp_port_in_accept_rule': False, 'public_input_chain': True, 'simple_tcp_accepts': [22, 25, 80, 143, 443, 465, 587, 993]}, 'permanent': {'additional_services': 0, 'direct_rules': 0, 'forwarding': False, 'masquerade': False, 'other_openings': {'forward-ports': False, 'protocols': False, 'source-ports': False, 'sources': False}, 'policies': 1, 'rich_rule_count': 0, 'services': ['dhcpv6-client', 'http', 'https', 'imap', 'imaps', 'smtp', 'smtp-submission', 'smtps', 'ssh'], 'simple_ports': [], 'target_default': True}, 'runtime': {'active_nonpublic': 0, 'additional_services': 0, 'default_public': True, 'direct_rules': 0, 'forwarding': False, 'masquerade': False, 'other_openings': {'forward-ports': False, 'protocols': False, 'source-ports': False, 'sources': False}, 'policies': 1, 'rich_rule_count': 0, 'services': ['dhcpv6-client', 'http', 'https', 'imap', 'imaps', 'smtp', 'smtp-submission', 'smtps', 'ssh'], 'simple_ports': [], 'target_default': True}}, 'SSH': {'allowagentforwarding': 'no', 'allowstreamlocalforwarding': 'local', 'allowtcpforwarding': 'no', 'disableforwarding': 'no', 'gatewayports': 'no', 'kbdinteractiveauthentication': 'no', 'match_blocks': 0, 'maxauthtries': '6', 'passwordauthentication': 'no', 'permitlisten': 'any', 'permitopen': 'any', 'permitrootlogin': 'no', 'permittunnel': 'no', 'pubkeyauthentication': 'yes', 'x11forwarding': 'no'}, 'Mail and ports': {'auth_mechanisms': 'plain login', 'disable_plaintext_auth': 'yes', 'mail_tls_only_auth': True, 'non_loopback_tcp': [22, 25, 80, 143, 443, 465, 587, 993], 'non_loopback_udp': [], 'passdb_drivers': 1, 'passdb_pam': True, 'postfix_sender_map': True, 'ssl': 'required', 'ssl_min_protocol': 'TLSv1.2', 'userdb_drivers': 1, 'userdb_pam': False, 'virtual_db_not_older': True}, 'Renewal hooks': True}
 PINS={}
 """Scheduled review. The launcher adds selected read-only audit functions and expected settings."""
 
@@ -793,11 +852,16 @@ def drift(report):
             report["critical"].append(
                 [label, "Settings differ from the reviewed configuration."]
             )
+    journal = run("journald", "systemd-analyze", "cat-config", "systemd/journald.conf")
+    limits = re.findall(r"(?m)^[ \t]*SystemMaxUse[ \t]*=(.*)$", journal)
+    if not limits or limits[-1].strip() != "400M":
+        report["review"].append(["Journal", "Check the 400 MB journal limit."])
     fw = firewall()
     fw["nft"].pop("fail2ban_ssh", None)
     if (
         fw != EXPECTED["Firewall"]
         or Path("/proc/sys/net/ipv4/ip_forward").read_text().strip() != "0"
+        or Path("/proc/sys/net/ipv6/conf/all/forwarding").read_text().strip() != "0"
     ):
         report["critical"].append(
             ["Firewall", "Review open ports, forwarding and saved rules."]
@@ -905,7 +969,6 @@ def due(kind, previous, now):
 
 
 def main(kind):
-    global PINS
     if (
         os.geteuid() != 0
         or socket.gethostname() != "trashbox"
@@ -924,9 +987,7 @@ def main(kind):
         return
     report = {"stamp": NOW, "critical": [], "review": []}
     try:
-        PINS = get(MANIFEST)
-        if len(PINS) < 40:
-            raise ValueError
+        load_pins()
         if kind == "daily":
             review(report)
         elif recovery(report) is False:

@@ -54,3 +54,29 @@ After a server change, compare the intended files with the catalog.
 Review each changed checksum. Keep private maps, keys, backup extracts,
 images and logs outside Git. Update the service baseline and its pinned
 hash together. Repeat the checks and refresh the [encrypted kit](../workstation/README.md).
+
+## Update the file checks
+
+Review every change under `files/` first. Keep secrets outside this tree.
+Run `python3 -IB tools/catalog.py --refresh`, inspect the Git diff and run
+`./tests/check`. Deploy the checker and its manifest together.
+
+The daily check compares ownership, mode and contents with the catalog.
+The public firewall zone is compared by service names. Extra rules fail.
+The checker verifies the manifest before loading it. The manifest hashes
+the checker with its embedded digest set to zeros to avoid a circular hash.
+Git records the exact bytes of both files. Keep an independent copy of Git.
+These checks detect drift. Root can change both files.
+
+## Check renewal after restoring Certbot
+
+Use the deploy hooks under `/etc/letsencrypt/renewal-hooks/deploy/`.
+Keep the global configuration and apex certificate free of reload commands.
+The mail and MTA-STS renewal files refer to the absolute paths of
+`r14s-mail` and `r14s-mta-sts` respectively. Certbot skips an identical
+directory hook that already ran. Remove old inline reloads when recovering
+an older backup.
+
+Run `certbot renew --dry-run` on the online server. Check all three names.
+The dry run skips deploy hooks. After a real renewal, compare the served
+certificates on SMTP, IMAP and HTTPS with the files on disk.

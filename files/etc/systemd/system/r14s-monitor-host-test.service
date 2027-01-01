@@ -1,0 +1,24 @@
+[Unit]
+Description=r14s host health (test)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=r14s-mon-host
+Group=postdrop
+
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/r14s-monitor/check.py host test
+TimeoutStartSec=100s
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

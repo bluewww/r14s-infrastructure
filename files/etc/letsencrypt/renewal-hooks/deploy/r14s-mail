@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+[ "${RENEWED_LINEAGE:-}" = /etc/letsencrypt/live/mail.r14s.ch ] || exit 0
+/usr/sbin/postconf -n >/dev/null
+/usr/bin/doveconf -n >/dev/null
+/usr/bin/systemctl reload postfix
+/usr/bin/systemctl reload dovecot
