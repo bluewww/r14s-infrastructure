@@ -1,0 +1,18 @@
+{
+  "audited": "aecdb0aab2a1454b0fd27fd5c1cd84e93aaf6f96",
+  "approved": "fd3faebfa84760eed7ea6b19cbff28b5186cb155",
+  "rollback": "f392092bff1a5b30cb630205163309bd89748d72",
+  "receipt_format": 1,
+  "paths": [
+    "/usr/local/lib/r14s-health.py",
+    "/usr/local/lib/r14s-7b-baseline.json",
+    "/usr/local/lib/r14s-7b.py"
+  ],
+  "helpers": {
+    "transaction.py": "e3a5160bb8aa101f57a6cf6a0d5deaed0a3be83cb6b31e7cebec1241c248cb7c",
+    "live.py": "81d33f5bb3cf483b4cb799bb7eb8a95a1c26f14116fdbaa91107365eb753c8c2",
+    "localmail.py": "12f94f1315c35f8c601f57fb4dcf5bf36952a5cea1d72ee7527580fb011506c5",
+    "aliascheck.py": "1d0a4d579df452491a15c46101b538e505a7080bff5cb0bffea585c6f841581a"
+  },
+  "controller_sha256": "92dc4a56931d9812e2fdffc5f65b6bf840612a994bdd8d888ac55c068399cb94"
+}
