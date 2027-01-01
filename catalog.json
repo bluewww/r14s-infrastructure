@@ -93,7 +93,7 @@
   },
   "/etc/rsnapshot.conf": {
     "mode": "0644",
-    "sha256": "19696219e520abe128541d2bb8f684468368d15cfe6b32e952f13aa893b91bb6"
+    "sha256": "122f00fd3600be4cb3dac17a4e55b176de7b0f385385a8af29f62556b8d0f66d"
   },
   "/etc/spamassassin/local.cf": {
     "mode": "0644",
@@ -225,7 +225,7 @@
   },
   "/usr/local/lib/r14s-7b-baseline.json": {
     "mode": "0644",
-    "sha256": "90ce587cec1c88e139f6a5af7e40ba6e972fdb204472b652e320e06d3f2d7bd5"
+    "sha256": "3dbfe95f5a51a029d09f1a87ef4f8de6e34b89ded27a87869f20f042b9f0272e"
   },
   "/usr/local/lib/r14s-7b-network.py": {
     "mode": "0644",
@@ -237,7 +237,7 @@
   },
   "/usr/local/lib/r14s-7b.py": {
     "mode": "0644",
-    "sha256": "baf03e9da7455bccd8d63d95f85bea0109f9b1cb2cd9cc75e5cc9aa255345d68"
+    "sha256": "324a4a898b404c17b6835de23f933a5632172f471a3aba910c85c02d54c0456c"
   },
   "/usr/local/lib/r14s-health.py": {
     "mode": "0644",

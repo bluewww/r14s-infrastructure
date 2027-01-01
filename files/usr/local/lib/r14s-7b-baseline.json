@@ -94,7 +94,7 @@
     },
     "/etc/rsnapshot.conf": {
       "mode": "0644",
-      "sha256": "19696219e520abe128541d2bb8f684468368d15cfe6b32e952f13aa893b91bb6"
+      "sha256": "122f00fd3600be4cb3dac17a4e55b176de7b0f385385a8af29f62556b8d0f66d"
     },
     "/etc/spamassassin/local.cf": {
       "mode": "0644",
