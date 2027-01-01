@@ -5,7 +5,6 @@ test "$(id -u)" != 0 || { echo 'Run as a regular user.'; exit 1; }
 export ANSIBLE_HOME="$PWD/.ansible"
 export ANSIBLE_CONFIG="$PWD/ansible.cfg"
 umask 077
-runner=.venv/bin/ansible-playbook
 lint=false
 verbose=false
 for option in "$@"; do
@@ -32,6 +31,10 @@ shell_checks() {
     shellcheck -s sh lab/base/lab-console &&
         git grep --untracked -IlzE '^#!(/usr)?/bin/(env )?(ba)?sh( |$)' | xargs -0 shellcheck --
 }
+playbook() {
+    local dsa='ignore:DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.:UserWarning:ansible._internal._ssh._ssh_agent:18'
+    PYTHONWARNINGS="$dsa${PYTHONWARNINGS:+,$PYTHONWARNINGS}" .venv/bin/ansible-playbook "$@"
+}
 python_sources=(tools lab workstation tests infra lab/drill lab/base/run-stage)
 check 'Ruff' .venv/bin/ruff check "${python_sources[@]}"
 check 'Python import boundaries' python3 -IB tests/check_imports.py
@@ -43,13 +46,13 @@ fi
 check 'Managed files' python3 -IB tools/catalog.py
 check 'Python tests including workstation recovery' python3 -IB -m unittest discover -s tests
 for play in playbooks/*.yml; do
-    check "$play" "$runner" --syntax-check "$play"
+    check "$play" playbook --syntax-check "$play"
 done
-check 'Offline staging and second pass' "$runner" playbooks/preview.yml
+check 'Offline staging and second pass' playbook playbooks/preview.yml
 expect_refusal() {
     expected=$1
     shift
-    if output=$("$runner" "$@" 2>&1); then
+    if output=$(playbook "$@" 2>&1); then
         echo 'Expected refusal. Check the safety rules.'
         exit 1
     fi

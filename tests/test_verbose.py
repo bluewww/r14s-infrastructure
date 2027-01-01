@@ -73,6 +73,7 @@ warnings.warn_explicit("other warning", CryptographyDeprecationWarning,
         verbose = self.cli("check", "--verbose")
         self.assertEqual(verbose.returncode, 0, verbose.stderr)
         self.assertIn("CryptographyDeprecationWarning: other warning", verbose.stdout)
+        self.assertNotIn("DSA is deprecated", verbose.stdout)
         strict = self.cli("check", PYTHONWARNINGS="error:DSA is deprecated")
         self.assertEqual(strict.returncode, 1)
         self.assertIn("CryptographyDeprecationWarning: DSA is deprecated", strict.stderr)

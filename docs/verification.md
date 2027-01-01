@@ -23,6 +23,11 @@ Both commands show failure details by default. Run `./infra lint --verbose`
 or `./infra check --verbose` to see output from successful steps too.
 Neither command rewrites managed files. Fix all reported diagnostics before committing.
 
+Ansible Core 2.20.12 imports deprecated DSA types from cryptography 51.0.1
+even for local checks. The check runner filters that import warning only.
+Use `PYTHONWARNINGS=default ./infra check --verbose` to see it. When an
+upgrade clears the warning, remove the filter and the test that reproduces it.
+
 The check discovers `tests/test_*.py` and includes workstation recovery.
 It runs on uncommitted edits without contacting the VPS or opening backups.
 The preview stages the [catalog](../catalog.json) twice and checks for
