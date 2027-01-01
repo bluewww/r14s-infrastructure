@@ -1,0 +1,134 @@
+#!/usr/bin/python3 -IB
+"""Restore local backups and test mail in a disposable VM."""
+
+import argparse
+import fcntl
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+from lab import sources, vm
+
+
+def provision(disk):
+    media = disk.with_name("checkout.tar")
+    subprocess.run(
+        [
+            "git",
+            "archive",
+            "--format=tar",
+            "-o",
+            str(media),
+            "HEAD",
+            "--",
+            "ansible.cfg",
+            "catalog.json",
+            "files",
+            "inventory.yml",
+            "playbooks",
+            "requirements.txt",
+            "tasks",
+            "tools",
+            "vars",
+            "recover",
+            "lab/base/negative.py",
+        ],
+        cwd=HERE.parent,
+        check=True,
+    )
+    media.chmod(0o400)
+    script = (
+        (HERE / "provision-guest").read_text().replace("MEDIA_HASH", vm.digest(media))
+    )
+    vm.run(disk, "provision", script.encode(), media)
+
+
+def restore(disk):
+    with tempfile.TemporaryDirectory(dir="/dev/shm", prefix="r14s-lab-") as tmp:
+        vm.need(
+            subprocess.check_output(
+                ["findmnt", "-n", "-o", "FSTYPE", "-T", tmp]
+            ).strip()
+            == b"tmpfs",
+            "Private tmpfs required",
+        )
+        with (Path.home() / ".local/share/r14s-recovery/operation.lock").open(
+            "rb"
+        ) as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            media, info, picks = sources.package(Path(tmp))
+        for name, source in picks.items():
+            print(name, source["tag"], source["utc"], flush=True)
+        media.chmod(0o400)
+        size = media.stat().st_size
+        vm.need(
+            size % 512 == 0 and 0 < size < 650 * 2**20,
+            "Transfer exceeds guest memory limit",
+        )
+        script = (
+            (HERE / "restore-guest")
+            .read_text()
+            .replace("MEDIA_SIZE", str(size))
+            .replace("MEDIA_HASH", vm.digest(media))
+            .replace("MAIL_TOTALS", repr(info))
+            .replace("COMPARE_BODY", (HERE / "compare.py").read_text())
+        )
+        vm.run(disk, "restore", script.encode(), media)
+        return info
+
+
+def test(disk, info):
+    files = {
+        name: (HERE / name).read_text()
+        for name in ("compare.py", "client.py", "checks.py", "dns.py")
+    }
+    files["compare.py"] = "EXPECTED_MAIL=" + repr(info) + "\n" + files["compare.py"]
+    for name, source in files.items():
+        compile(source, name, "exec")
+    install = "\n".join(
+        f"cat >{name} <<'END_FILE'\n{source}\nEND_FILE"
+        for name, source in files.items()
+    )
+    script = (HERE / "test-guest").read_text().replace("INSERT_FILES", install)
+    vm.image("check", disk)
+    disk.chmod(0o400)
+    pin = vm.digest(disk)
+    try:
+        vm.run(disk, "delivery", script.encode(), temporary=True)
+    finally:
+        vm.need(vm.digest(disk) == pin, "Restored disk changed during testing")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--provision-only",
+        action="store_true",
+        help="stop before opening the local replica",
+    )
+    args = parser.parse_args()
+    vm.need(
+        not subprocess.check_output(["git", "status", "--porcelain"], cwd=HERE.parent),
+        "Commit your changes before testing the checkout",
+    )
+    with vm.guest() as disk:
+        provision(disk)
+        if not args.provision_only:
+            test(disk, restore(disk))
+    print("Drill passed. Temporary disks removed.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BlockingIOError:
+        sys.exit("Lab or backup copy is busy. Retry after it finishes.")
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
+        sys.exit(
+            str(exc)
+            if type(exc) == RuntimeError
+            else "Drill failed: " + type(exc).__name__
+        )

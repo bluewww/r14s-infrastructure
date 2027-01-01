@@ -1,0 +1,125 @@
+#!/bin/bash
+set -eEuo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8
+umask 077
+exec 2>/dev/null
+echo
+stage=boot
+out() { echo "RESULT $*"; }
+trap 'out "Stopped in $stage at line $LINENO"' ERR
+[[ $(hostname) == r14s-lab && $(id -u) == 0 && $(ls /sys/class/net) == lo ]]
+[[ ! -e /dev/vdb && ! -e /dev/sr0 && ! -e /srv/r14s-recovery ]]
+[[ -z $(ip route show default) && -z $(ip -6 route show default) && -z $(ss -H -lutn) ]]
+systemctl is-system-running --wait >/dev/null
+cd /opt/rebuild
+python3 -IB tools/recover.py guard
+swapoff -a
+mkdir -m700 /run/drill
+cd /run/drill
+INSERT_FILES
+stage=mailbox
+python3 -IB - <<'PYTHON'
+import runpy
+from pathlib import Path
+
+mail = runpy.run_path("compare.py", run_name="__main__")["EXPECTED_MAIL"]
+Path("inbox-count").write_text(str(mail["inbox"]))
+PYTHON
+
+stage=sieve
+filter=/var/lib/dovecot/sieve/default.svbin
+[[ -f $filter && ! -L $filter && $(stat -c '%U:%G %a' "$filter") == 'root:bluew 640' ]]
+runuser -u bluew -- test -r "$filter"
+runuser -u bluew -- test ! -w "$filter"
+out "bluew can read the compiled Sieve filter but cannot write it."
+
+stage=credentials
+ssh-keygen -q -t ed25519 -N '' -C lab -f /run/drill/id
+install -d -o bluew -g bluew -m700 /home/bluew/.ssh
+install -o bluew -g bluew -m600 id.pub /home/bluew/.ssh/authorized_keys
+awk '{print "192.0.2.1 "$1" "$2}' /etc/ssh/ssh_host_ed25519_key.pub >known
+openssl rand -hex 24 >password
+printf 'bluew:%s\n' "$(cat password)" | chpasswd
+openssl req -new -x509 -newkey rsa:2048 -nodes -subj /CN=mx.receiver.test -days 2 -keyout sink.key -out sink.crt >/dev/null 2>&1
+
+stage=network
+ip netns add peer
+ip link add lab0 type veth peer name other0 netns peer
+ip addr add 192.0.2.1/30 dev lab0
+ip link set lab0 up
+ip -n peer link set lo up
+ip -n peer addr add 192.0.2.2/30 dev other0
+ip -n peer link set other0 up
+
+isolated() {
+    [[ $(find /sys/class/net -mindepth 1 -maxdepth 1 -printf "%f\n"|sort|xargs) == 'lab0 lo' ]]
+    [[ -z $(ip route show default) && -z $(ip -6 route show default) ]]
+    [[ -z $(ip -n peer route show default) && -z $(ip -n peer -6 route show default) ]]
+    [[ $(cat /proc/sys/net/ipv4/ip_forward) == 0 ]]
+}
+isolated
+echo '192.0.2.1 mail.r14s.ch r14s.ch mta-sts.r14s.ch' >> /etc/hosts
+echo '192.0.2.2 mx.receiver.test receiver.test' >> /etc/hosts
+printf 'nameserver 192.0.2.1\noptions timeout:1 attempts:1\n' >/etc/resolv.conf
+chmod 644 /etc/resolv.conf
+python3 -IB dns.py >dns.log 2>&1 &
+dns_pid=$!
+for _ in {1..20}; do
+    kill -0 "$dns_pid"
+    answer=$(dig +short +timeout=1 +tries=1 @192.0.2.1 mx.receiver.test A 2>/dev/null) && break
+    sleep 0.1
+done
+[[ $answer == 192.0.2.2 ]]
+out "Client and server isolated inside guest. Local DNS only. No default routes."
+
+stage=services
+start() {
+    stage=$1
+    systemctl unmask "$1.service" >>system.log 2>&1
+    if ! timeout 50 systemctl start "$1.service" >>system.log 2>&1; then
+        out "$1 failed to start"
+        return 1
+    fi
+    systemctl is-active --quiet "$1.service"
+    out "$1 active"
+}
+install -d -m 755 /run/sshd
+(cd /opt/rebuild && python3 -IB - <<'PYTHON'
+import runpy
+from pathlib import Path
+
+recover = runpy.run_path("tools/recover.py")
+source = Path("/var/lib/dovecot/sieve/default.sieve")
+if recover["digest"](source) != recover["PRIVATE_FILES"][str(source)]:
+    raise SystemExit("Sieve source changed")
+recover["verify_guest"]()
+PYTHON
+)
+(umask 022; postfix check) >postfix.log 2>&1
+out "Sudo, SSH, service configuration, maps, certificates and Postfix checks passed."
+start firewalld
+firewall-cmd --quiet --zone=public --add-interface=lab0
+start ssh
+start rsyslog
+start nginx
+start spamd
+start opendkim
+start dovecot
+systemctl unmask postfix@.service >/dev/null 2>&1
+start postfix
+systemctl is-active --quiet postfix@-.service
+start fail2ban
+
+stage=tests
+for who in postfix opendkim debian-spamd; do
+    runuser -u "$who" -- test -r /etc/resolv.conf
+done
+isolated
+python3 -IB checks.py
+for service in firewalld ssh rsyslog nginx spamd opendkim dovecot postfix@- fail2ban; do
+    systemctl is-active --quiet "$service.service"
+done
+[[ -z $(systemctl --failed --no-legend --plain) ]]
+out "Services active after delivery. No failed units."
+isolated
+out "Final isolation checks passed."

@@ -1,0 +1,21 @@
+#!/bin/bash
+set -eEuo pipefail
+export LC_ALL=C.UTF-8
+umask 077
+echo
+trap 'echo "RESULT Provision failed at line $LINENO"' ERR
+systemctl is-system-running --wait >/dev/null
+[[ $(hostname) == r14s-lab && $(ls /sys/class/net) == lo && ! -e /dev/sr0 ]]
+[[ $(cat /sys/block/vdb/ro) == 1 && $(cat /sys/block/vdb/serial) == R14S-IMPORT ]]
+echo 'MEDIA_HASH  /dev/vdb' | sha256sum --quiet -c -
+mv -T /opt/rebuild /opt/checkpoint-code
+mkdir -m700 /opt/rebuild
+cd /opt/rebuild
+tar -xf /dev/vdb
+/opt/verify-guest "$1" >/dev/null
+/opt/controller/bin/python -IB lab/base/negative.py >/dev/null
+echo 'RESULT Current checkout installed. Unit guard accepted a clean system and rejected an enabled test job.'
+./recover provision >/run/provision.log 2>&1
+python3 -IB tools/recover.py guard
+[[ -z $(ss -H -lutn) && ! -e /home/bluew/Mail ]]
+echo 'RESULT Provisioned offline. No mail or network listeners.'
