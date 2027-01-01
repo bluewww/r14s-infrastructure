@@ -12,8 +12,10 @@
                 sys.exit("Missing mask for " + unit)
         enabled = subprocess.check_output(
             ["systemctl", "list-unit-files", "--state=enabled,enabled-runtime", "--no-legend",
-             "r14s-*", "rsnapshot-*", "bluew-*"], text=True)
-        if enabled.strip():
+             "--no-pager", "--full", "--plain"], text=True)
+        # Bookworm exits 1 when positional globs have no matches.
+        if any(row.lstrip().startswith(("r14s-", "rsnapshot-", "bluew-"))
+               for row in enabled.splitlines()):
             sys.exit("Unexpected enabled jobs")
     stdin: "{{ recovery_masked_units | to_json }}"
   changed_when: false
