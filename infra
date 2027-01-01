@@ -20,6 +20,9 @@ def main(args):
     commands.add_parser("diff", help="show managed changes between commits")
     commands.add_parser("lint", help="run Ruff, ty and ShellCheck offline")
     commands.add_parser("check", help="run offline repository checks with synthetic data")
+    commands.add_parser(
+        "release-check", help="check the committed reporting package offline"
+    )
     commands.add_parser("prepare", help="refresh local checksums before committing")
     test = commands.add_parser("test", help="deploy and roll back in disposable VMs")
     test.add_argument("--base", help="trusted starting commit")
@@ -37,6 +40,18 @@ def main(args):
                 help="wait for a message from your mail client instead of the local test",
             )
     opts = parser.parse_args(args)
+    if opts.action == "release-check":
+        from tools import deploy
+
+        try:
+            deploy.check()
+        except (ValueError, RuntimeError) as exc:
+            sys.exit(str(exc))
+        except (OSError, subprocess.SubprocessError):
+            sys.exit(
+                "Cannot read release inputs. Check the definition and local Git history."
+            )
+        return 0
     if opts.action in ("deploy", "verify", "rollback"):
         from tools import deploy
 

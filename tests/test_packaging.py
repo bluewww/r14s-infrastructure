@@ -1,6 +1,8 @@
 """Inspect deployment commands as data in a private checkout with no remote."""
 
 import ast
+import contextlib
+import io
 import base64
 import json
 import runpy
@@ -81,7 +83,7 @@ class Packaging(unittest.TestCase):
                 path.write_bytes(source + b"\n")
                 self.commit()
                 with self.assertRaisesRegex(RuntimeError, name):
-                    deploy.build(TOKEN)
+                    deploy.prepare()
                 path.write_bytes(source)
 
     def test_rollback_digest(self):
@@ -90,7 +92,7 @@ class Packaging(unittest.TestCase):
         self.definition.write_bytes(catalog.encoded(data))
         self.commit()
         with self.assertRaisesRegex(RuntimeError, "transaction.py"):
-            deploy.build(TOKEN)
+            deploy.prepare()
         drill = runpy.run_path(str(self.tools.parent / "lab/drill"))
         with self.assertRaisesRegex(RuntimeError, "transaction.py"):
             drill["upgrade_files"](self.report.audited, observe.revision("HEAD"))
@@ -116,9 +118,10 @@ class Packaging(unittest.TestCase):
             for name in candidate
         }
         engine = observe.git("show", self.report.rollback + ":tools/transaction.py")
+        package = deploy.prepare()
         for client, verify in ((False, False), (True, False), (False, True)):
             with self.subTest(client_test=client, verify_only=verify):
-                data = unpack(deploy.build(TOKEN, client, verify_only=verify))
+                data = unpack(deploy.build(package, TOKEN, client, verify_only=verify))
                 self.assertIs(data["client_test"], client)
                 self.assertIs(data["verify_only"], verify)
                 self.assertEqual(data["revision"], self.report.approved)
@@ -137,17 +140,27 @@ class Packaging(unittest.TestCase):
                     data["engine"].encode(), engine, "Rollback helper changed"
                 )
 
-    def test_dirty_checkout(self):
-        (catalog.ROOT / "untracked").touch()
-        with self.assertRaises(RuntimeError):
-            deploy.build(TOKEN)
+    def test_offline_command(self):
+        main = runpy.run_path(str(self.tools.parent / "infra"))["main"]
+        out = io.StringIO()
+        with (
+            patch.object(deploy.transport, "preflight", side_effect=AssertionError),
+            patch.object(deploy.transport, "launch", side_effect=AssertionError),
+            contextlib.redirect_stdout(out),
+        ):
+            self.assertEqual(main(["release-check"]), 0)
+            self.assertIn(self.report.approved[:12], out.getvalue())
+            self.assertIn(self.report.rollback[:12], out.getvalue())
+            (catalog.ROOT / "dirty").touch()
+            with self.assertRaisesRegex(SystemExit, "clean checkout"):
+                main(["release-check"])
 
     def test_clean_unapproved_report(self):
         report = catalog.FILES / upgrade.HEALTH[1:]
         report.write_bytes(report.read_bytes() + b"\n")
         self.refresh()
         with self.assertRaisesRegex(RuntimeError, "reviewed report"):
-            deploy.build(TOKEN)
+            deploy.prepare()
 
     def refresh(self):
         for path, data in catalog.generated().items():
@@ -165,7 +178,7 @@ class Packaging(unittest.TestCase):
         self.refresh()
         self.approve_head()
         with self.assertRaisesRegex(ValueError, "Only the health report"):
-            deploy.build(TOKEN)
+            deploy.prepare()
 
     def test_release_with_checker_edit(self):
         with (catalog.FILES / catalog.WORKER[1:]).open("a") as checker:
@@ -173,7 +186,7 @@ class Packaging(unittest.TestCase):
         self.refresh()
         self.approve_head()
         with self.assertRaisesRegex(ValueError, "checker changed"):
-            deploy.build(TOKEN)
+            deploy.prepare()
 
 
 if __name__ == "__main__":
