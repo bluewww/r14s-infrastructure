@@ -50,6 +50,7 @@ def guard():
     require(os.geteuid() == 0, "Requires the offline guest console as root")
     hostname = socket.gethostname()
     require(hostname in TARGETS, "Wrong host")
+    require(os.listdir("/sys/class/net") == ["lo"], "Remove all virtual NICs")
     marker, text = TARGETS[hostname]
     require(
         platform.freedesktop_os_release().get("VERSION_ID") == "12"
@@ -69,7 +70,6 @@ def guard():
         command("systemd-detect-virt", "--vm").strip() in (b"kvm", b"qemu"),
         "Expected QEMU guest",
     )
-    require(os.listdir("/sys/class/net") == ["lo"], "Remove all virtual NICs")
     for path in ("/etc/.git", "/var/lib/r14s-monitor", "/var/lib/r14s-backup"):
         require(not os.path.lexists(path), "Unexpected production state")
     active = command(

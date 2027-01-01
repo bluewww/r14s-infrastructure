@@ -9,6 +9,7 @@ runner=.venv/bin/ansible-playbook
 python3 -IB tools/catalog.py
 python3 -IB tests/test_recovery.py
 python3 -IB tests/test_sources.py
+python3 -IB tests/test_lab.py
 for play in playbooks/*.yml; do
     "$runner" --syntax-check "$play"
 done

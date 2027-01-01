@@ -4,6 +4,7 @@ import base64
 import fcntl
 import gzip
 import hashlib
+import json
 import os
 import re
 import resource
@@ -57,6 +58,15 @@ def checkpoint():
     need(
         record.read_text() == f"{pin}  checkpoint.qcow2\n",
         "Checkpoint checksum mismatch",
+    )
+    info = json.loads(image("info", "-f", "qcow2", "--output=json", BASE))
+    need(
+        info["format"] == "qcow2"
+        and "backing-filename" not in info
+        and not info.get("dirty-flag")
+        and "data-file" not in info["format-specific"]["data"]
+        and info["virtual-size"] == 24 * 1024**3,
+        "Expected a standalone 24 GiB checkpoint",
     )
     return pin
 

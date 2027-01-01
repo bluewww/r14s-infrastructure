@@ -61,7 +61,10 @@ def restore(disk):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             media, info, picks = sources.package(Path(tmp))
         for name, source in picks.items():
-            print(name, source["tag"], source["utc"], flush=True)
+            print(
+                f"{name} data from {source['tag']} snapshot at {source['utc']}",
+                flush=True,
+            )
         media.chmod(0o400)
         size = media.stat().st_size
         vm.need(

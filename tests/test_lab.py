@@ -1,0 +1,61 @@
+"""Check the guest boundary with empty local images and mock host identity."""
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from lab import vm
+from tools import recover
+
+
+class Guest(unittest.TestCase):
+    def test_refuse_wrong_host(self):
+        with (
+            patch.object(recover.os, "geteuid", return_value=0),
+            patch.object(recover.socket, "gethostname", return_value="mail.example"),
+            self.assertRaisesRegex(ValueError, "Wrong host"),
+        ):
+            recover.guard()
+
+    def test_both_guests_require_offline_console(self):
+        for host in ("r14s-lab", "r14s-rebuild"):
+            with (
+                self.subTest(host=host),
+                patch.object(recover.socket, "gethostname", return_value=host),
+                patch.object(recover.os, "geteuid", return_value=0),
+                patch.object(recover.os, "listdir", return_value=["lo", "ens3"]),
+                self.assertRaisesRegex(ValueError, "Remove all virtual NICs"),
+            ):
+                recover.guard()
+
+    @unittest.skipUnless(Path("/usr/bin/qemu-img").is_file(), "requires qemu-img")
+    def test_reject_backing_file_and_modified_checkpoint(self):
+        with tempfile.TemporaryDirectory() as d:
+            lab = Path(d)
+            disk = lab / "checkpoint.qcow2"
+            record = lab / "checkpoint.sha256"
+            with patch.multiple(vm, LAB=lab, BASE=disk):
+                vm.image("create", "-q", "-f", "qcow2", disk, "24G")
+                disk.chmod(0o400)
+                record.write_text("0" * 64 + "  checkpoint.qcow2\n")
+                record.chmod(0o600)
+                with self.assertRaisesRegex(RuntimeError, "checksum"):
+                    vm.checkpoint()
+                record.write_text(f"{vm.digest(disk)}  checkpoint.qcow2\n")
+                vm.checkpoint()
+                disk.rename(lab / "parent")
+                vm.image(
+                    "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", "parent", disk
+                )
+                disk.chmod(0o400)
+                record.write_text(f"{vm.digest(disk)}  checkpoint.qcow2\n")
+                with self.assertRaisesRegex(RuntimeError, "standalone"):
+                    vm.checkpoint()
+
+
+if __name__ == "__main__":
+    unittest.main()
