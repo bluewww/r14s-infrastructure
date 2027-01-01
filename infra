@@ -21,7 +21,25 @@ def main(args):
     commands.add_parser("prepare", help="refresh local checksums before committing")
     test = commands.add_parser("test", help="deploy and roll back in disposable VMs")
     test.add_argument("--base", default=observe.AUDITED, help="trusted starting commit")
+    for name, description in (
+        ("deploy", "install the reviewed reporting change on r14s.ch"),
+        ("rollback", "restore the saved report files on r14s.ch"),
+    ):
+        command = commands.add_parser(name, help=description, allow_abbrev=False)
+        command.add_argument("--production", action="store_true", required=True)
     opts = parser.parse_args(args)
+    if opts.action in ("deploy", "rollback"):
+        from tools import deploy
+
+        try:
+            deploy.main(opts.action == "rollback")
+        except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            sys.exit(
+                str(exc)
+                if type(exc) == RuntimeError
+                else "Stopped. Check the deployment output."
+            )
+        return 0
     if opts.action == "prepare":
         cmd = [sys.executable, "-IB", "tools/catalog.py", "--refresh"]
     else:
