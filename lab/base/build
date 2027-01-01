@@ -26,8 +26,10 @@ printf '%s  media/python.tar\n' "$1" | sha256sum -c -
 git -C "$repo" diff --quiet HEAD -- || { echo 'Commit your changes before building.' >&2; exit 1; }
 
 mkdir gpg logs kit index
-git -C "$repo" archive -o "$root/kit/rebuild.tar" HEAD -- \
-    ansible.cfg catalog.json files inventory.yml playbooks recover requirements.txt tasks tools vars
+mapfile -t paths < "$src/../controller/recovery.paths"
+(( ${#paths[@]} > 0 ))
+git -C "$repo" --no-replace-objects --literal-pathspecs archive \
+    -o "$root/kit/rebuild.tar" HEAD -- "${paths[@]}"
 cp media/python.tar kit/
 cp "$src/resolve" "$repo/requirements.txt" index/
 "$controller" -IB -c 'import sys,yaml;print(*yaml.safe_load(open(sys.argv[1]))["recovery_packages"],sep="\n")' \

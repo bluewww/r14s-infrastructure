@@ -1,6 +1,8 @@
 """Check the guest boundary with empty local images and mock host identity."""
 
+import runpy
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,9 +12,31 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from lab.controller import vm
 from tools import recover
+from tools.controller import observe
 
 
 class Guest(unittest.TestCase):
+    def test_recovery_archive(self):
+        drill = runpy.run_path(str(ROOT / "lab/drill"))
+        for revision in ("HEAD", observe.reporting().audited):
+            with self.subTest(revision=revision), tempfile.TemporaryDirectory() as tmp:
+                disk = Path(tmp) / "disk"
+                with patch.object(vm, "run"):
+                    drill["provision"](disk, revision)
+                with tarfile.open(disk.with_name("checkout.tar")) as archive:
+                    paths = {entry.name for entry in archive if entry.isfile()}
+                self.assertEqual(
+                    {
+                        p
+                        for p in paths
+                        if p.startswith(("tools/", "workstation/", "lab/"))
+                    },
+                    {"tools/catalog.py", "tools/recover.py", "lab/base/negative.py"},
+                )
+                self.assertTrue(
+                    {"recover", "catalog.json", "playbooks/preview.yml"} <= paths
+                )
+
     def test_refuse_wrong_host(self):
         with (
             patch.object(recover.os, "geteuid", return_value=0),
