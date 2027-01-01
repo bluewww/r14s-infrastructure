@@ -10,7 +10,7 @@ from pathlib import Path
 HERE = Path("/run/drill")
 sys.path.insert(0, str(HERE))
 import transaction as tx
-from candidate import FILES
+from candidate import FILES, PATHS
 
 
 def say(message):
@@ -61,8 +61,8 @@ def wait_for_disconnect():
     raise RuntimeError("Unexpected client input")
 
 
-def disconnect(before):
-    command = [
+def ssh(command):
+    return [
         "ip",
         "netns",
         "exec",
@@ -80,8 +80,21 @@ def disconnect(before):
         "-oGlobalKnownHostsFile=/dev/null",
         "-oUpdateHostKeys=no",
         "bluew@192.0.2.1",
-        "sudo -k -S -p '' /usr/bin/python3 -IB /run/drill/rehearse.py child",
+        "sudo -k -S -p '' /usr/bin/python3 -IB /run/drill/" + command,
     ]
+
+
+def observe(changed):
+    raw = subprocess.check_output(
+        ssh("probe.py"), input=(HERE / "password").read_bytes(), timeout=20
+    )
+    states = "".join("D" if name in changed else "=" for name in PATHS)
+    tx.need(raw.strip() == b"R14S " + states.encode(), "Unexpected SSH audit result")
+    say(f"SSH audit checked {len(PATHS)} paths. Expected differences {len(changed)}.")
+
+
+def disconnect(before):
+    command = ssh("rehearse.py child")
     ready = HERE / "waiting"
     with subprocess.Popen(command, stdin=subprocess.PIPE) as client:
         try:
@@ -100,7 +113,9 @@ def disconnect(before):
     while tx.armed() and time.monotonic() < end:
         time.sleep(0.25)
     tx.need(not tx.armed() and tx.current() == before, "Watchdog did not restore files")
-    journal = subprocess.check_output(["journalctl", "-b", "--no-pager", "-u", unit + ".service", "-o", "cat"])
+    journal = subprocess.check_output(
+        ["journalctl", "-b", "-q", "--no-pager", "-u", unit + ".service", "-o", "cat"]
+    )
     tx.need(journal.strip(), "No watchdog service log")
     say("Dropped the SSH connection. Independent systemd timer restored the originals.")
 
@@ -117,6 +132,7 @@ def run(case):
 
         def verify():
             candidate()
+            observe(FILES)
             delivery()
 
         tx.need(tx.deploy(before, FILES, verify), "No update applied")
@@ -144,6 +160,7 @@ def run(case):
         else:
             raise ValueError("Unknown rehearsal")
         installed(before)
+        observe(())
         say("Original bytes, ownership, modes, aliases and checksums verified.")
         delivery()
     tx.need(not tx.armed(), "Rollback still armed")

@@ -111,21 +111,26 @@ def probe(entries, zone, expected):
     return result
 
 
-def production():
-    if not sys.stdin.isatty():
-        raise ValueError("Use an interactive terminal for sudo")
-    entries = read_tree(AUDITED)
+def probe_source(revision, hostname):
+    entries = read_tree(revision)
     entries.update(
         {name: {"mode": "0644", "sha256": pin} for name, pin in catalog.PRIVATE.items()}
     )
-    expected = services(git("show", AUDITED + ":files" + ZONE))
+    expected = services(git("show", revision + ":files" + ZONE))
     code = (
         "import hashlib,socket,sys\nfrom pathlib import Path\nfrom xml.etree import ElementTree\n"
-        "if socket.gethostname() != 'trashbox': sys.exit(1)\n"
+        f"if socket.gethostname() != {hostname!r}: sys.exit(1)\n"
         + inspect.getsource(services)
         + inspect.getsource(probe)
         + f"print('\\nR14S', probe({entries!r},{ZONE!r},{expected!r}))"
     )
+    return list(entries), code
+
+
+def production():
+    if not sys.stdin.isatty():
+        raise ValueError("Use an interactive terminal for sudo")
+    entries, code = probe_source(AUDITED, "trashbox")
     command = shlex.join(
         ["sudo", "-p", "SUDO\n", "--", "/usr/bin/python3", "-IB", "-c", code]
     )

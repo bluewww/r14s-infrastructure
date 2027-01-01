@@ -84,16 +84,19 @@ def restore(disk):
         return info
 
 
-def test(disk, info, candidate):
+def test(disk, info, candidate, revision):
     files = {
         name: (HERE / name).read_text()
         for name in ("compare.py", "client.py", "checks.py", "dns.py")
     }
     files["compare.py"] = "EXPECTED_MAIL=" + repr(info) + "\n" + files["compare.py"]
     if candidate:
+        from tools import observe
+
+        paths, files["probe.py"] = observe.probe_source(revision, "r14s-lab")
         for name in ("transaction.py", "rehearse.py"):
             files[name] = (HERE / name).read_text()
-        files["candidate.py"] = "FILES = " + repr(candidate)
+        files["candidate.py"] = f"FILES = {candidate!r}\nPATHS = {paths!r}"
     for name, source in files.items():
         compile(source, name, "exec")
     install = "\n".join(
@@ -142,11 +145,14 @@ def main():
         revision = observe.revision(args.upgrade_from)
         target = observe.revision("HEAD")
         print(f"Testing {revision[:12]} to {target[:12]}", flush=True)
-        candidate = upgrade.plan(revision, target)
+        try:
+            candidate = upgrade.plan(revision, target)
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from exc
     with vm.guest() as disk:
         provision(disk, revision)
         if not args.provision_only:
-            test(disk, restore(disk), candidate)
+            test(disk, restore(disk), candidate, revision)
     print("Drill passed. Temporary disks removed.")
 
 
@@ -158,6 +164,6 @@ if __name__ == "__main__":
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
         sys.exit(
             str(exc)
-            if type(exc) in (RuntimeError, ValueError)
+            if type(exc) == RuntimeError
             else "Drill failed: " + type(exc).__name__
         )
