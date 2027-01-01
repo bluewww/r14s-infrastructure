@@ -3,6 +3,7 @@
 import collections
 import datetime as dt
 import gzip
+import hashlib
 import json
 import os
 import re
@@ -15,6 +16,9 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 STATE = Path("/var/lib/r14s-health")
+KERNEL_STATE = Path("/var/lib/r14s-kernel-check")
+ROOT_VIEW = Path("/var/lib/private/r14s-kernel-check")
+FORMAT = "split-v1"
 PROGRAM = "/usr/local/lib/r14s-health.py"
 DAY = 86400
 NOW = int(time.time())
@@ -317,31 +321,227 @@ def support():
     return values
 
 
-def integrity():
-    # Weekly, including one initial baseline check. Never generate or replace package sums.
-    p = STATE / "package.json"
-    if p.exists():
-        old = json.loads(p.read_text())
-        # Refresh the old count-only cache once if the last check found changes.
-        if monday(NOW) <= old["integrity_at"] <= NOW and (
-            not old["integrity_code"] & 2 or "changed_names" in old
-        ):
-            return old
-    raw, code = command("/usr/bin/debsums", "-l", timeout=90)
-    result = {"no_checksums": len(raw.splitlines())}
-    diagnostics, code = command(
-        "/usr/bin/debsums", "-s", timeout=240, codes=(0, 1, 2, 3), diagnostics=True
+def inventory():
+    # Use the same binary package names and states as Debian 12's debsums.
+    rows = run(
+        "/usr/bin/dpkg-query",
+        "-W",
+        "-f=" + r"${db:Status-Status}\t${binary:Package}\t${Version}\n",
     )
-    changed = set(
-        re.findall(
-            r"(?m)^debsums: (?:changed|missing) file .+ \(from (\S+) package\)$",
-            diagnostics,
+    kernels = {}
+    others = {}
+    for line in rows.splitlines():
+        status, package, version = line.split("\t")
+        if status not in ("installed", "half-configured") or not version:
+            continue
+        if not re.fullmatch(
+            r"[a-z0-9][a-z0-9.+-]+(?::[a-z0-9-]+)?", package
+        ) or package.endswith(".deb"):
+            raise ValueError("Unexpected package name")
+        group = (
+            kernels
+            if re.fullmatch(r"linux-image-[0-9][a-z0-9.+-]*(?::[a-z0-9-]+)?", package)
+            else others
         )
+        group[package] = version
+    if not kernels or not others:
+        raise ValueError("Missing package inventory")
+    return kernels, others
+
+
+def fingerprint(packages, kernel):
+    h = hashlib.sha256(json.dumps(packages, sort_keys=True).encode())
+    if kernel:
+        for package in sorted(packages):
+            manifest = Path("/var/lib/dpkg/info") / (package + ".md5sums")
+            content = manifest.read_bytes()
+            if b"lib/modules/" not in content or b"boot/vmlinuz-" not in content:
+                raise ValueError("Unexpected kernel manifest")
+            h.update(content)
+    return h.hexdigest()
+
+
+def scan_packages(packages):
+    if not packages:
+        raise ValueError("Empty package group")
+    stderr, code = command(
+        "/usr/bin/debsums",
+        "-s",
+        *sorted(packages),
+        timeout=240,
+        codes=(0, 1, 2, 3),
+        diagnostics=True,
     )
-    result.update(changed_names=names(changed), changed_count=len(changed))
-    result.update(integrity_code=code, integrity_at=NOW)
-    write_json(p, result, 0o600)
-    return result
+    changed = set()
+    other = False
+    for line in stderr.splitlines():
+        match = re.fullmatch(
+            r"debsums: (?:changed|missing) file .+ \(from (\S+) package\)", line
+        )
+        if match and match[1] in packages:
+            changed.add(match[1])
+        elif line.strip():
+            other = True
+    # Permission errors also set bit 2 in debsums. Never label those as a mismatch.
+    incomplete = bool(code & 1 or other or (code & 2 and not changed))
+    return {
+        "code": 2 * bool(changed) + int(incomplete),
+        "changed": sorted(changed),
+        "checked": NOW,
+    }
+
+
+def valid(result, packages):
+    if not isinstance(result, dict):
+        return False
+    code, changed, checked = (result.get(k) for k in ("code", "changed", "checked"))
+    return (
+        type(code) is int
+        and code in (0, 1, 2, 3)
+        and isinstance(changed, list)
+        and all(isinstance(k, str) and k in packages for k in changed)
+        and changed == sorted(set(changed))
+        and bool(changed) == bool(code & 2)
+        and type(checked) is int
+        and monday(NOW) <= checked <= NOW
+    )
+
+
+def read_result(folder):
+    # Only read a bounded regular file. The dedicated user cannot supply a path.
+    directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fd = os.open(
+            "result.json", os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory
+        )
+        with os.fdopen(fd, "rb") as f:
+            st = os.fstat(fd)
+            if (
+                not stat.S_ISREG(st.st_mode)
+                or st.st_nlink != 1
+                or st.st_size > 16384
+                or st.st_mode & 0o077
+            ):
+                raise ValueError("Invalid result file")
+            return json.loads(f.read(16385))
+    finally:
+        os.close(directory)
+
+
+def kernel_job():
+    # This process has a temporary UID, a read-only system and no capabilities.
+    status = Path("/proc/self/status").read_text()
+    if (
+        os.geteuid() == 0
+        or not re.search(r"(?m)^CapBnd:\s+0+$", status)
+        or not re.search(r"(?m)^NoNewPrivs:\s+1$", status)
+        or not re.search(r"(?m)^Seccomp:\s+2$", status)
+        or not os.statvfs("/usr/lib/modules").f_flag & os.ST_RDONLY
+    ):
+        raise PermissionError("Unsafe kernel checker environment")
+    os.environ.clear()
+    os.environ.update(
+        PATH="/usr/sbin:/usr/bin:/sbin:/bin", LC_ALL="C", HOME="/nonexistent"
+    )
+    kernels, _ = inventory()
+    stamp = fingerprint(kernels, True)
+    try:
+        old = read_result(KERNEL_STATE.resolve(strict=True))
+    except (ValueError, OSError):
+        old = {}
+    if (
+        isinstance(old, dict)
+        and old.get("inventory") == stamp
+        and valid(old, kernels)
+        and not old["code"] & 1
+    ):
+        result = old
+    else:
+        result = scan_packages(kernels)
+    if fingerprint(inventory()[0], True) != stamp:
+        raise RuntimeError("Kernel packages changed during check")
+    result.update(
+        inventory=stamp,
+        reported=NOW,
+        boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+        monotonic=time.monotonic_ns() // 1000,
+    )
+    with tempfile.NamedTemporaryFile(dir=KERNEL_STATE, delete=False) as f:
+        try:
+            f.write(json.dumps(result).encode())
+            f.flush()
+            os.fsync(f.fileno())
+            os.replace(f.name, KERNEL_STATE / "result.json")
+        finally:
+            Path(f.name).unlink(missing_ok=True)
+
+
+def completed(result):
+    props = dict(
+        row.split("=", 1)
+        for row in run(
+            "systemctl",
+            "show",
+            "r14s-kernel-check.service",
+            "-p",
+            "Result,ExecMainStatus,ExecMainStartTimestampMonotonic,ExecMainExitTimestampMonotonic",
+        ).splitlines()
+    )
+    return (
+        props.get("Result") == "success"
+        and props.get("ExecMainStatus") == "0"
+        and type(result.get("monotonic")) is int
+        and 0
+        < int(props.get("ExecMainStartTimestampMonotonic", 0))
+        <= result["monotonic"]
+        <= int(props.get("ExecMainExitTimestampMonotonic", 0))
+    )
+
+
+def integrity():
+    kernels, others = inventory()
+    stamp = fingerprint(others, False)
+    cache = STATE / "package.json"
+    old = json.loads(cache.read_bytes()) if cache.exists() else {}
+    base = old.get("base")
+    if (
+        old.get("format") != FORMAT
+        or old.get("inventory") != stamp
+        or not valid(base, others)
+        or base["code"] & 1
+    ):
+        base = scan_packages(others)
+    raw = run("/usr/bin/debsums", "-l", timeout=90)
+    try:
+        result = read_result(ROOT_VIEW)
+        if (
+            not valid(result, kernels)
+            or result.get("inventory") != fingerprint(kernels, True)
+            or result.get("boot")
+            != Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+            or type(result.get("reported")) is not int
+            or not 0 <= NOW - result["reported"] < 600
+            or not completed(result)
+        ):
+            raise ValueError("No current kernel check")
+    except (ValueError, OSError, TypeError, RuntimeError, subprocess.SubprocessError):
+        result = {"code": 1, "changed": [], "checked": 0}
+    if inventory() != (kernels, others):
+        raise RuntimeError("Package list changed during check")
+    changed = set(base["changed"] + result["changed"])
+    combined = dict(
+        integrity_at=base["checked"],
+        integrity_code=base["code"] | result["code"],
+        no_checksums=len(raw.splitlines()),
+        changed_count=len(changed),
+        changed_names=names(changed),
+        kernel_at=result["checked"],
+        kernel_code=result["code"],
+        kernel_count=len(kernels),
+        other_count=len(others),
+    )
+    write_json(cache, dict(combined, format=FORMAT, inventory=stamp, base=base), 0o600)
+    return combined
 
 
 def apt():
@@ -496,6 +696,9 @@ def collect():
     for group in (mail_logs, host, history, apt, packages, support, integrity):
         try:
             result[group.__name__] = group()
+            if group is integrity and result["integrity"]["integrity_code"] & 1:
+                errors.append("integrity")
+                print("Unavailable integrity incomplete", flush=True)
         except (
             OSError,
             KeyError,
@@ -524,7 +727,9 @@ def collect():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["logs"]:
+    if sys.argv[1:] == ["kernels"]:
+        kernel_job()
+    elif sys.argv[1:] == ["logs"]:
         print(json.dumps(logs()))
     elif sys.argv[1:] == ["collect"]:
         collect()

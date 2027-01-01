@@ -4,7 +4,7 @@ After=local-fs.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 -IB /usr/local/lib/r14s-checksums.py kernels
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/r14s-health.py kernels
 DynamicUser=yes
 StateDirectory=r14s-kernel-check
 StateDirectoryMode=0700

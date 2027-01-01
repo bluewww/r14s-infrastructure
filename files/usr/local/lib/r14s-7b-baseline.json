@@ -162,15 +162,11 @@
     },
     "/etc/systemd/system/r14s-health.service": {
       "mode": "0644",
-      "sha256": "76230b9c0f54270365f35d91fe3f4b1cde97dab7c0b630844d30be6a1a715ac2"
-    },
-    "/etc/systemd/system/r14s-health.service.d/70-checksums.conf": {
-      "mode": "0644",
-      "sha256": "8fcb898ad655dde780cc8bbe579854a4acff774719b4cdac5977285c2e624d15"
+      "sha256": "28b62c56b1eb89129a39ef41686ad290d29c1ff0201a8575ad00b74154db7e65"
     },
     "/etc/systemd/system/r14s-kernel-check.service": {
       "mode": "0644",
-      "sha256": "91cee5e443d1ce8986c953f10a8266972ccab5e0e6b244a2248490843a5e5e87"
+      "sha256": "cfe71197a10fdf782ea8949cf2540cb119354b40e942b384e1293ec354e44143"
     },
     "/etc/systemd/system/r14s-mailreports-scan.service": {
       "mode": "0644",
@@ -260,13 +256,9 @@
       "mode": "0644",
       "sha256": "c3f52a637b88205dae26852714dedc96b8b5ae6768b042ef1dbaa04e3e9aa0e1"
     },
-    "/usr/local/lib/r14s-checksums.py": {
-      "mode": "0644",
-      "sha256": "19be2224b0adf88f4e98057153554fc24f96c75f9556fbc6a857a63455d4938b"
-    },
     "/usr/local/lib/r14s-health.py": {
       "mode": "0644",
-      "sha256": "25b9210d14d9cdf1e49febff28244a5d5bc635de3fa1067706382c6eec470f05"
+      "sha256": "61d498475e2d5c2ae8048eb2fcebf2689b15f0038b7a69fc2a725ac341ef601b"
     },
     "/usr/local/lib/r14s-mailreports.py": {
       "mode": "0644",

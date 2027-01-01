@@ -1,6 +1,7 @@
 [Unit]
 Description=Local r14s maintenance checks and aggregate statistics
-After=systemd-journald.service local-fs.target
+Wants=r14s-kernel-check.service
+After=systemd-journald.service local-fs.target r14s-kernel-check.service
 
 [Service]
 Type=oneshot

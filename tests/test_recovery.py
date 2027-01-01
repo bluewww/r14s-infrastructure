@@ -183,8 +183,8 @@ class Recovery(unittest.TestCase):
     def test_public_catalog(self):
         public = r.Plan()
         public.public()
-        self.assertEqual(len(public.entries), 71)
-        self.assertEqual(public.apply(self.guest), 71)
+        self.assertEqual(len(public.entries), 69)
+        self.assertEqual(public.apply(self.guest), 69)
         self.assertEqual(public.apply(self.guest), 0)
         self.assertEqual(
             (self.guest / "usr/local/sbin/r14s-backup").stat().st_mode & 0o777, 0o700
