@@ -11,16 +11,14 @@ import zlib
 
 from tools import observe, transaction, transport
 
-REVISION = "fd3faebfa84760eed7ea6b19cbff28b5186cb155"
-
 
 def build(token):
     current = observe.revision("HEAD")
     if observe.git("status", "--porcelain") or observe.read_tree(
         current
-    ) != observe.read_tree(REVISION):
+    ) != observe.read_tree(observe.RELEASE):
         raise RuntimeError("Expected a clean checkout with the reviewed report")
-    old, new = observe.read_tree(observe.AUDITED), observe.read_tree(REVISION)
+    old, new = observe.read_tree(observe.AUDITED), observe.read_tree(observe.RELEASE)
     if {p for p in old.keys() | new.keys() if old.get(p) != new.get(p)} != set(
         transaction.FILES
     ):
@@ -42,8 +40,8 @@ def build(token):
         client=source("aliascheck"),
         server=source("live"),
         before=image(observe.AUDITED),
-        after=image(REVISION),
-        revision=REVISION,
+        after=image(observe.RELEASE),
+        revision=observe.RELEASE,
     )
     packed = base64.b64encode(zlib.compress(json.dumps(data).encode(), 9)).decode()
     program = f"""import base64,json,zlib

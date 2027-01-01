@@ -33,6 +33,7 @@ class Comparison(unittest.TestCase):
         self.zone.write_text('<zone><service name="ssh"/></zone>\n')
         self.commit()
         self.enterContext(patch.object(observe, "AUDITED", observe.revision("HEAD")))
+        self.enterContext(patch.object(observe, "RELEASE", observe.revision("HEAD")))
 
     def commit(self, refresh=True):
         if refresh:
@@ -92,6 +93,13 @@ class Comparison(unittest.TestCase):
             sys.stdin, "isatty", return_value=True
         ):
             rc, text = self.call("status", "--production")
+            self.zone.write_text('<zone><service name="imap"/></zone>\n')
+            self.commit()
+            with patch.object(observe, "RELEASE", observe.revision("HEAD")):
+                payload = "RELEASE " + observe.RELEASE + "\nR14S =====\n"
+                ok, summary = self.call("status", "--production")
+                self.assertEqual(ok, 0)
+                self.assertIn("Planned changes 0", summary)
             payload = "R14S ~=D\n"
             self.assertEqual(self.call("status", "--production")[0], 2)
         self.assertEqual(rc, 1)

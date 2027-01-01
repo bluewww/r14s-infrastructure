@@ -14,6 +14,7 @@ from xml.etree import ElementTree
 from tools import catalog
 
 AUDITED = "aecdb0aab2a1454b0fd27fd5c1cd84e93aaf6f96"
+RELEASE = "fd3faebfa84760eed7ea6b19cbff28b5186cb155"
 ZONE = "/etc/firewalld/zones/public.xml"
 
 
@@ -111,18 +112,54 @@ def probe(entries, zone, expected):
     return result
 
 
+def committed(changes, revision):
+    import json
+    import os
+    import stat
+
+    record = Path("/var/lib/r14s-deploy/transaction.json")
+    if not os.path.lexists(record):
+        return {}
+    info = record.lstat()
+    if (
+        record.resolve() != record
+        or info.st_uid
+        or info.st_mode != stat.S_IFREG | 0o600
+        or info.st_size > 1000000
+    ):
+        raise ValueError("Unsafe deployment record")
+    data = json.loads(record.read_bytes())
+    if "timer" in data or data.get("revision") != revision:
+        raise ValueError("Pending or unknown deployment")
+    print("RELEASE", revision)
+    return changes
+
+
 def probe_source(revision, hostname):
     entries = read_tree(revision)
     entries.update(
         {name: {"mode": "0644", "sha256": pin} for name, pin in catalog.PRIVATE.items()}
     )
     expected = services(git("show", revision + ":files" + ZONE))
+    update = ""
+    if hostname == "trashbox":
+        changes = {
+            name: meta
+            for name, meta in read_tree(RELEASE).items()
+            if entries[name] != meta
+        }
+        update = (
+            inspect.getsource(committed)
+            + f"entries.update(committed({changes!r},{RELEASE!r}))\n"
+        )
     code = (
         "import hashlib,socket,sys\nfrom pathlib import Path\nfrom xml.etree import ElementTree\n"
         f"if socket.gethostname() != {hostname!r}: sys.exit(1)\n"
         + inspect.getsource(services)
         + inspect.getsource(probe)
-        + f"print('\\nR14S', probe({entries!r},{ZONE!r},{expected!r}))"
+        + f"entries = {entries!r}\n"
+        + update
+        + f"print('\\nR14S', probe(entries,{ZONE!r},{expected!r}))"
     )
     return list(entries), code
 
@@ -151,10 +188,13 @@ def production():
         command,
     ]
     rows = []
+    base = AUDITED
     with subprocess.Popen(ssh, stdout=subprocess.PIPE) as proc:
         for line in proc.stdout:
             if line.strip() == b"SUDO":
                 print("sudo password on r14s.ch", file=sys.stderr, flush=True)
+            elif line.strip() == b"RELEASE " + RELEASE.encode():
+                base = RELEASE
             elif line.startswith(b"R14S "):
                 rows.append(line[5:].strip())
     if (
@@ -175,7 +215,7 @@ def production():
             print("Live", path, reasons[state])
     drift = sum(c not in b"=~" for c in rows[0])
     print(f"Production checked {len(entries)} paths. Differences found {drift}.")
-    return int(bool(drift))
+    return base, int(bool(drift))
 
 
 def main(args):
@@ -188,13 +228,15 @@ def main(args):
     parser.add_argument(
         "--production",
         action="store_true",
-        help="compare the audited baseline with r14s.ch over SSH using sudo",
+        help="check the installed release over SSH using sudo",
     )
     opts = parser.parse_args(args)
     try:
         base, target = revision(opts.base), revision(opts.target)
         if opts.production and base != AUDITED:
             raise ValueError("Production requires the audited baseline")
+        if opts.production:
+            base, result = production()
         before = read_tree(base)
         after = read_tree(target) if target != base else before
         print(f"Git {base[:12]} -> {target[:12]} (committed files only)")
@@ -226,7 +268,7 @@ def main(args):
                 raise ValueError("Non-printable diff")
             print(text, end="")
         if opts.production:
-            return production()
+            return result
         print("Offline. Production was not checked.")
         return 0
     except (

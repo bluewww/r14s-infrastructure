@@ -104,6 +104,21 @@ def confirm(token):
             path.unlink(missing_ok=True)
 
 
+def recovery_ready(tx, data, before, after):
+    record = tx.receipt()
+    helper = tx.ROOT / "transaction.py"
+    require(
+        record.get("revision") == data["revision"]
+        and tx.unpack(record, "before") == before
+        and tx.unpack(record, "after") == after
+        and helper.resolve() == helper
+        and helper.stat().st_uid == 0
+        and helper.stat().st_mode & 0o7777 == 0o600
+        and helper.read_bytes() == data["engine"].encode(),
+        "Saved rollback material differs from this release",
+    )
+
+
 def main(data, token):
     os.environ.update(PATH="/usr/sbin:/usr/bin:/sbin:/bin", LC_ALL="C")
     os.umask(0o077)
@@ -130,10 +145,12 @@ def main(data, token):
     quiet()
 
     def verify():
+        recovery_ready(tx, data, before, after)
         check(tx, after, True)
         module("aliascheck", data["client"]).verify_client()
         confirm(token)
         check(tx, after, True)
+        recovery_ready(tx, data, before, after)
 
     signal.alarm(1050)
     try:
@@ -149,6 +166,9 @@ def main(data, token):
             require(updated, "Another deployment intervened")
             print("Already installed. No new message required.", flush=True)
             confirm(token)
+            with tx.locked():
+                require(not tx.armed() and tx.current() == after, "Report state changed")
+                recovery_ready(tx, data, before, after)
     except BaseException:
         if tx.current() == before and not tx.armed():
             print("Original report files are in place.", flush=True)
