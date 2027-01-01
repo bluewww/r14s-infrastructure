@@ -85,11 +85,10 @@ def restore(disk):
 
 
 def upgrade_files(base, target):
-    from lab import upgrade
-    from tools import deploy, observe
+    from tools import deploy, observe, upgrade
 
     files = deploy.helpers(target, observe.reporting(target))
-    candidate = upgrade.plan(base, target)
+    candidate = upgrade.plan(base, target, rehearsal=True)
     paths, files["probe.py"] = observe.probe_source(base)
     files["rehearse.py"] = (HERE / "rehearse.py").read_text()
     files["candidate.py"] = f"FILES = {candidate!r}\nPATHS = {paths!r}"

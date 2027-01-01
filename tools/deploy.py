@@ -10,7 +10,7 @@ import shlex
 import sys
 import zlib
 
-from tools import observe, release, transport
+from tools import observe, release, transport, upgrade
 
 
 def helpers(current: str, report: release.ReportingRelease) -> dict[str, str]:
@@ -36,27 +36,20 @@ def build(token, client_test=False, *, verify_only=False):
         current
     ) != observe.read_tree(report.approved):
         raise RuntimeError("Expected a clean checkout with the reviewed report")
-    old, new = observe.read_tree(report.audited), observe.read_tree(report.approved)
-    if {p for p in old.keys() | new.keys() if old.get(p) != new.get(p)} != set(
-        report.paths
-    ):
-        raise RuntimeError("Unexpected production file list")
-
+    candidate = upgrade.plan(report.audited, report.approved)
     sources = helpers(current, report)
-
-    def image(rev):
-        return {
-            p: observe.git("show", rev + ":files" + p).decode() for p in report.paths
-        }
-
+    before = {
+        p: observe.git("show", report.audited + ":files" + p).decode()
+        for p in report.paths
+    }
     data = dict(
         engine=sources["transaction.py"],
         mail=sources["aliascheck.py" if client_test else "localmail.py"],
         client_test=client_test,
         verify_only=verify_only,
         server=sources["live.py"],
-        before=image(report.audited),
-        after=image(report.approved),
+        before=before,
+        after={p: candidate[p].decode() for p in report.paths},
         revision=report.approved,
     )
     packed = base64.b64encode(zlib.compress(json.dumps(data).encode(), 9)).decode()

@@ -1,18 +1,19 @@
-"""Prepare a reporting update for the disposable guest from committed files."""
+"""Prepare a reporting update from committed files for packaging or rehearsal."""
 
 import hashlib
 from dataclasses import replace
 
-from tools import transaction
-from tools import catalog, observe
+from tools import catalog, observe, transaction
 
 HEALTH = "/usr/local/lib/r14s-health.py"
 
 
-def plan(base, target):
+def plan(base: str, target: str, *, rehearsal: bool = False) -> dict[str, bytes]:
     old = observe.read_tree(base)
     new = observe.read_tree(target)
     changed = {p for p in old.keys() | new.keys() if old.get(p) != new.get(p)}
+    if not changed and not rehearsal:
+        raise ValueError("Expected a reporting change")
     if changed and changed != set(transaction.FILES):
         raise ValueError(
             "Only the health report and its two generated files can change"
@@ -20,7 +21,10 @@ def plan(base, target):
 
     original = observe.git("show", base + ":files" + catalog.WORKER)
     report = observe.git("show", target + ":files" + HEALTH)
-    compile(report, HEALTH, "exec")
+    try:
+        compile(report, HEALTH, "exec")
+    except SyntaxError as exc:
+        raise ValueError("Invalid report syntax") from exc
     if not changed:
         print(
             "Same managed files. Trying a temporary report change in the VM.",

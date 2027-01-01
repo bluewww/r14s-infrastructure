@@ -14,8 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from lab import upgrade
-from tools import catalog, deploy, observe, release
+from tools import catalog, deploy, observe, release, upgrade
 
 TOKEN = "a" * 32
 
@@ -107,8 +106,11 @@ class Packaging(unittest.TestCase):
             for name, pin in self.report.helpers.items():
                 self.assertEqual(catalog.digest(Path(guest) / name), pin)
 
-    def test_release_matches_rehearsal(self):
-        candidate = upgrade.plan(self.report.audited, observe.revision("HEAD"))
+    def test_package_matches_approved_files(self):
+        candidate = {
+            name: observe.git("show", self.report.approved + ":files" + name)
+            for name in self.report.paths
+        }
         originals = {
             name: observe.git("show", self.report.audited + ":files" + name)
             for name in candidate
@@ -152,14 +154,25 @@ class Packaging(unittest.TestCase):
             path.write_bytes(data)
         self.commit()
 
-    def test_release_with_extra_file(self):
-        (catalog.FILES / "etc/extra.conf").touch()
-        self.refresh()
+    def approve_head(self):
         data = json.loads(self.definition.read_bytes())
         data["approved"] = observe.revision("HEAD")
         self.definition.write_bytes(catalog.encoded(data))
         self.commit()
-        with self.assertRaisesRegex(RuntimeError, "Unexpected production file list"):
+
+    def test_release_with_extra_file(self):
+        (catalog.FILES / "etc/extra.conf").touch()
+        self.refresh()
+        self.approve_head()
+        with self.assertRaisesRegex(ValueError, "Only the health report"):
+            deploy.build(TOKEN)
+
+    def test_release_with_checker_edit(self):
+        with (catalog.FILES / catalog.WORKER[1:]).open("a") as checker:
+            checker.write("raise RuntimeError()\n")
+        self.refresh()
+        self.approve_head()
+        with self.assertRaisesRegex(ValueError, "checker changed"):
             deploy.build(TOKEN)
 
 

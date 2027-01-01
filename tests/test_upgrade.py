@@ -10,9 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from lab import upgrade
-from tools import transaction
-from tools import catalog, observe
+from tools import catalog, observe, transaction, upgrade
 
 
 class Plan(unittest.TestCase):
@@ -84,7 +82,9 @@ class Plan(unittest.TestCase):
         )
 
     def test_rehearsal_does_not_change_git(self):
-        plan = upgrade.plan(self.base, self.base)
+        with self.assertRaisesRegex(ValueError, "Expected a reporting change"):
+            upgrade.plan(self.base, self.base)
+        plan = upgrade.plan(self.base, self.base, rehearsal=True)
         self.assertNotEqual(plan[upgrade.HEALTH], self.report.read_bytes())
         self.assertEqual(observe.git("status", "--porcelain"), b"")
 
