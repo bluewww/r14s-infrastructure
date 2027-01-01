@@ -72,10 +72,11 @@ class Sink(socketserver.StreamRequestHandler):
         self.connection.settimeout(30)
 
         def reply(line):
-            self.wfile.write(line + b"\r\n")
+            self.connection.sendall(line + b"\r\n")
 
         reply(b"220 mx.receiver.test ESMTP")
         tls = False
+        sender = None
         while True:
             line = self.rfile.readline(12288)
             if not line:
@@ -92,19 +93,22 @@ class Sink(socketserver.StreamRequestHandler):
                 c.load_cert_chain("sink.crt", "sink.key")
                 self.connection = c.wrap_socket(self.connection, server_side=True)
                 self.rfile = self.connection.makefile("rb")
-                self.wfile = self.connection.makefile("wb", buffering=0)
                 tls = True
-            elif verb == b"MAIL":
-                sender = re.search(rb"<([^>]*)>", line)[1].decode()
-                reply(b"250 OK")
-            elif verb == b"RCPT":
-                address = re.search(rb"<([^>]*)>", line)[1].decode()
-                reply(
-                    b"250 Accepted"
-                    if address == "capture@receiver.test"
-                    else b"550 Address rejected"
-                )
+            elif verb in (b"MAIL", b"RCPT"):
+                match = re.search(rb"<([^>]*)>", line)
+                if match is None:
+                    reply(b"501 Invalid address")
+                elif verb == b"MAIL":
+                    sender = match[1].decode()
+                    reply(b"250 OK")
+                elif match[1] == b"capture@receiver.test":
+                    reply(b"250 Accepted")
+                else:
+                    reply(b"550 Address rejected")
             elif verb == b"DATA":
+                if sender is None:
+                    reply(b"503 Expected MAIL")
+                    continue
                 reply(b"354 Ready")
                 data = []
                 for _ in range(500):
@@ -131,11 +135,14 @@ class Sink(socketserver.StreamRequestHandler):
                             and peer.encode() not in raw.split(b"\r\n\r\n")[0],
                         )
                     )
+                sender = None
                 reply(b"250 Accepted")
             elif verb == b"QUIT":
                 reply(b"221 Bye")
                 return
             elif verb in (b"RSET", b"NOOP"):
+                if verb == b"RSET":
+                    sender = None
                 reply(b"250 OK")
             else:
                 reply(b"502 Unavailable")
@@ -439,7 +446,8 @@ def deliver():
                         "delivered headers",
                     )
                     if dest == "INBOX":
-                        check(subject in msg.get_body().get_content(), "body")
+                        body = msg.get_body()
+                        check(body is not None and subject in body.get_content(), "body")
                     found[folder, uid] = subject
             if len(found) >= len(expected) and len(receipts) >= len(sent):
                 break
