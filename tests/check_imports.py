@@ -5,6 +5,9 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tests import python_sources
+
 ALLOWED = {
     "infra": ("tools.controller",),
     "tools/catalog.py": (),
@@ -33,7 +36,7 @@ ALLOWED = {
 }
 
 
-def violations(path: Path, source: str) -> Iterator[str]:
+def violations(path: Path, source: str | bytes) -> Iterator[str]:
     allowed = ALLOWED.get(str(path), ALLOWED.get(str(path.parent)))
     if allowed is None:
         yield f"{path}: no import policy for this location"
@@ -55,15 +58,17 @@ def violations(path: Path, source: str) -> Iterator[str]:
                 yield f"{path}:{node.lineno}: cannot import {name}"
 
 
-def main() -> int:
-    paths = [Path("infra"), Path("lab/drill"), Path("lab/base/run-stage")]
-    for root in ("tools", "lab", "workstation"):
-        paths.extend(p for p in Path(root).rglob("*") if p.suffix in {".py", ".pyi"})
-    errors = [error for p in sorted(paths) for error in violations(p, p.read_text())]
+def main(paths: list[Path]) -> int:
+    errors = [
+        error
+        for path in paths
+        if path.parts[0] in ("tools", "lab", "workstation") or str(path) in ALLOWED
+        for error in violations(path, path.read_bytes())
+    ]
     for error in errors:
         print(error, file=sys.stderr)
     return int(bool(errors))
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(python_sources.inputs(sys.argv[1:])))

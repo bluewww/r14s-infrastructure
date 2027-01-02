@@ -35,11 +35,25 @@ playbook() {
     local dsa='ignore:DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.:UserWarning:ansible._internal._ssh._ssh_agent:18'
     PYTHONWARNINGS="$dsa${PYTHONWARNINGS:+,$PYTHONWARNINGS}" .venv/bin/ansible-playbook "$@"
 }
-python_sources=(tools lab workstation tests infra lab/drill lab/base/run-stage)
-check 'Ruff' .venv/bin/ruff check "${python_sources[@]}" files
-check 'Python import boundaries' python3 -IB tests/check_imports.py
-check 'ty' .venv/bin/ty check "${python_sources[@]}"
-check 'Managed Python (ty 3.11)' .venv/bin/ty check --python-version 3.11 files
+inventory=$(mktemp)
+trap 'rm -f -- "$inventory"' EXIT
+python3 -IB tests/python_sources.py > "$inventory"
+controller=()
+managed=()
+while IFS= read -r -d '' path; do
+    case "$path" in
+        files/*) managed+=("./$path") ;;
+        *) controller+=("./$path") ;;
+    esac
+done < "$inventory"
+sources=("${controller[@]}" "${managed[@]}")
+check 'Ruff' .venv/bin/ruff check -- "${sources[@]}"
+check 'Python import boundaries' python3 -IB tests/check_imports.py "${controller[@]}"
+check 'Public annotations' python3 -IB tests/check_annotations.py "${sources[@]}"
+check 'ty' .venv/bin/ty check -- "${controller[@]}"
+if (( ${#managed[@]} )); then
+    check 'Managed Python (ty 3.11)' .venv/bin/ty check --python-version 3.11 -- "${managed[@]}"
+fi
 check 'ShellCheck' shell_checks
 if "$lint"; then
     exit 0

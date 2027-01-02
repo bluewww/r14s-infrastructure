@@ -18,12 +18,31 @@ uv pip install --offline --python .venv/bin/python -r requirements.txt -r requir
 ```
 
 The install uses cached wheels. Recovery uses only `requirements.txt`.
-Run `./infra lint` for Ruff, Python import checks, ty and ShellCheck.
+Run `./infra lint` for Ruff, public annotations, import checks, ty and ShellCheck.
 Both commands show failure details by default. Run `./infra lint --verbose`
 or `./infra check --verbose` to see output from successful steps too.
 Neither command rewrites managed files. Fix all diagnostics before committing.
 
-Ruff and ty check the managed scripts in `files/` for Python 3.11.
+The [Python inventory](../tests/python_sources.py) includes tracked files and
+untracked files that Git does not ignore. It skips symlinks. Ruff and ty check
+`.py` and `.pyi` files anywhere in the checkout. Give an extensionless Python
+command a Python shebang on its first line, such as `#!/usr/bin/python3 -IB`.
+The inventory reads that line without running the command.
+
+Annotate all parameters and return values of new public functions and methods,
+including constructors, async functions and variadic parameters. Use `-> None`
+for functions with no result. The [annotation check](../tests/check_annotations.py)
+skips implicit `self` and `cls`, private helpers, nested functions and
+`tests/test_*.py`. Special methods on public classes count as public.
+
+Keep commit `94748bd` in the local Git history. The check compares each missing
+annotation with the same file, qualified name and parameter or return value at
+that commit. Adding a parameter requires a type even on an older function.
+Committing an untyped interface does not exempt it. The check never fetches
+history.
+
+Ruff targets Python 3.11. ty checks managed scripts in `files/` against
+Python 3.11 and the remaining sources against Python 3.13.
 The [ConfigObj stub](../tests/stubs/configobj.pyi) describes the Certbot
 configuration reader installed on the server. It stays out of the recovery
 archive.
