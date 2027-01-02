@@ -91,17 +91,12 @@ def monitoring_files(target: str) -> dict[str, str]:
 
 
 def upgrade_files(base: str, target: str) -> dict[str, str]:
-    from tools.controller import deploy, observe, upgrade
+    from tools.controller import deploy, maintenance, observe, upgrade
 
     report = observe.reporting(target)
-    if base == report.approved and observe.git(
-        "diff",
-        "--name-only",
-        base,
-        target,
-        "--",
-        "releases/maintenance.json",
-    ):
+    if observe.git("ls-tree", target, "--", maintenance.DEFINITION):
+        if base != maintenance.definition(target)["base"]:
+            raise ValueError("Expected the pinned maintenance base")
         return monitoring_files(target)
     files = deploy.helpers(target, report)
     candidate = upgrade.plan(base, target, rehearsal=True)

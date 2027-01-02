@@ -1,4 +1,4 @@
-"""Build the maintenance package from the approved reporting tree and pinned candidate."""
+"""Build the maintenance package from pinned Git revisions."""
 
 import ast
 import base64
@@ -17,6 +17,7 @@ from tools import catalog
 from tools.controller import deploy, observe, release, transport
 
 DEFINITION = "releases/maintenance.json"
+PHASE9E = "eee6eee936164ee4da3d88ecdfd6b882eecfcdaf"
 UNITS = "/etc/systemd/system/"
 LIB = "/usr/local/lib/"
 RETIRED = {
@@ -37,6 +38,17 @@ UPDATED = {
     LIB + "r14s-monitor/check.py",
     LIB + "r14s-7b.py",
     LIB + "r14s-7b-baseline.json",
+}
+
+
+SCRIPTS = {
+    LIB + "r14s-7b-baseline.json",
+    LIB + "r14s-7b-network.py",
+    LIB + "r14s-7b-repository.py",
+    LIB + "r14s-7b.py",
+    LIB + "r14s-health.py",
+    LIB + "r14s-mailreports.py",
+    LIB + "r14s-monitor/check.py",
 }
 
 
@@ -78,6 +90,15 @@ def changes(old: catalog.Catalog, new: catalog.Catalog) -> None:
         raise ValueError("Expected only the monitoring and snapshot changes")
 
 
+def script_changes(old: catalog.Catalog, new: catalog.Catalog) -> None:
+    if (
+        old.keys() != new.keys()
+        or {p for p in old if old[p] != new[p]} != SCRIPTS
+        or any(old[p].mode != new[p].mode for p in SCRIPTS)
+    ):
+        raise ValueError("Expected only the six monitoring scripts and their manifest")
+
+
 def enabled() -> bool:
     return bool(observe.git("ls-tree", "HEAD", "--", DEFINITION))
 
@@ -108,13 +129,19 @@ def package(target: str, *, lab: bool = False) -> MaintenancePackage:
     pin = definition(target)
     report = observe.reporting(target)
     base, revision = pin["base"], pin["revision"]
-    if base != report.approved:
-        raise ValueError("Expected the current reporting release")
+    historical = base == report.approved and revision == PHASE9E
+    if not historical and base != PHASE9E:
+        raise ValueError("Expected the confirmed Phase 9E release")
     helpers = deploy.helpers(target, report)
     old, new = observe.read_tree(base), observe.read_tree(revision)
     if observe.read_tree(target) != new:
         raise ValueError("Managed files differ from the maintenance release")
-    changes(old, new)
+    if historical:
+        changes(old, new)
+        updated, retired = UPDATED, RETIRED
+    else:
+        script_changes(old, new)
+        updated, retired = SCRIPTS, set()
     sources = {}
     for name in ("rollout", "history"):
         raw = observe.git("show", f"{target}:tools/deployment/{name}.py")
@@ -123,10 +150,10 @@ def package(target: str, *, lab: bool = False) -> MaintenancePackage:
         ast.parse(raw, feature_version=(3, 11))
         sources[name] = raw.decode()
     files: dict[str, FileChange] = {}
-    for path in sorted(UPDATED | RETIRED):
+    for path in sorted(updated | retired):
         before = observe.git("show", base + ":files" + path).decode()
         after = None
-        if path in UPDATED:
+        if path in updated:
             after = observe.git("show", revision + ":files" + path).decode()
             if path.endswith(".py"):
                 ast.parse(after, feature_version=(3, 11))
@@ -188,7 +215,7 @@ if socket.gethostname() != "trashbox":
     raise SystemExit(1)
 active = subprocess.check_output([
     "/usr/bin/systemctl","list-units","--no-legend","--plain","--no-pager",
-    "--state=active,activating","r14s-9e-*.timer"
+    "--state=active,activating","r14s-9e-*.timer","r14s-scripts-*.timer"
 ],timeout=10)
 if active.strip():
     raise SystemExit(1)
@@ -203,7 +230,7 @@ if active.strip():
         raise RuntimeError(
             "Remote command finished. Could not verify timer shutdown over SSH."
         )
-    print("Confirmed over fresh SSH that no Phase 9E rollback timer remains active.")
+    print("Confirmed over fresh SSH that no maintenance rollback timer remains active.")
 
 
 def main(action: deploy.Action, client_test: bool) -> None:
@@ -214,7 +241,7 @@ def main(action: deploy.Action, client_test: bool) -> None:
     token = secrets.token_hex(16)
     if action == "rollback":
         transport.launch(
-            "sudo -- /usr/bin/python3 -IB /var/lib/r14s-deploy/phase9e.py rollback",
+            "sudo -- /usr/bin/python3 -IB /var/lib/r14s-deploy/scripts.py rollback",
             token,
             True,
         )

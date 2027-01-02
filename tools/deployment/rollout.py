@@ -1,5 +1,6 @@
-"""Install the pinned monitoring and snapshot changes with boot recovery."""
+"""Install the pinned monitoring scripts with boot recovery."""
 
+import hashlib
 import json
 import os
 import re
@@ -13,15 +14,16 @@ from types import ModuleType
 
 UNITS = Path("/etc/systemd/system")
 DISK = "bluew-disk-check.timer"
-BOOT = UNITS / "r14s-9e-recover.service"
+PREVIOUS_SHA = "8d9481546aec780af35dba0fc6f9a41cea5d439189f10ead5402aaf962765fcd"
+BOOT = UNITS / "r14s-scripts-recover.service"
 LINK = UNITS / "multi-user.target.wants" / BOOT.name
 ROOT = Path("/var/lib/r14s-deploy")
-SCRIPT = ROOT / "phase9e.py"
-STATE = ROOT / "phase9e.state"
+SCRIPT = ROOT / "scripts.py"
+STATE = ROOT / "scripts.state"
 UNIT = f"""[Unit]
 Description=Restore an interrupted r14s monitoring update
 RequiresMountsFor={ROOT} /usr/local/lib /usr/local/bin
-Before=r14s-monitor-host.service r14s-monitor-backup.service r14s-health.service r14s-kernel-check.service r14s-review.service rsnapshot@daily.service rsnapshot@weekly.service
+Before=r14s-mailreports-scan.service r14s-mailreports.service r14s-restore-check.service r14s-monitor-host.service r14s-monitor-backup.service r14s-health.service r14s-kernel-check.service r14s-review.service rsnapshot@daily.service rsnapshot@weekly.service
 
 [Service]
 Type=oneshot
@@ -83,6 +85,7 @@ class Rollout:
         self.tx = module("transaction", data["tx"])
         self.tx.TARGET = data["host"]
         self.tx.guard()
+        self.base = data["base"]
         self.revision = data["revision"]
         self.files = {
             Path(name): (
@@ -115,10 +118,27 @@ class Rollout:
             return ""
         value = raw.decode()
         need(
-            value == self.revision or re.fullmatch("r14s-9e-[0-9a-f]{24}", value),
+            value == self.revision or re.fullmatch("r14s-scripts-[0-9a-f]{24}", value),
             "Unknown maintenance state",
         )
         return value
+
+    def _prior_release(self):
+        if self.tx.TARGET == "r14s-lab":
+            # The isolated restore starts from Git without live deployment records.
+            return
+        record = self.tx.read_record()
+        need(
+            isinstance(record, self.tx.Confirmed)
+            and record.release.revision == "fd3faebfa84760eed7ea6b19cbff28b5186cb155"
+            and read(ROOT / "phase9e.state", 0o600) == self.base.encode(),
+            "Expected confirmed reporting and Phase 9E releases",
+        )
+        script = read(ROOT / "phase9e.py", 0o600)
+        need(
+            script and hashlib.sha256(script).hexdigest() == PREVIOUS_SHA,
+            "Phase 9E rollback program differs from the approved release",
+        )
 
     def check_files(self, updated):
         for path, (mode, old, new) in self.files.items():
@@ -126,47 +146,33 @@ class Rollout:
                 read(path, mode) == (new if updated else old),
                 "Unexpected file " + str(path),
             )
-        if updated:
-            need(
-                system("show", "-p", "LoadState", "--value", DISK) == "not-found"
-                and not os.path.lexists(UNITS / "timers.target.wants" / DISK),
-                "Old timer still present",
-            )
-        else:
-            need(
-                system("is-enabled", DISK) == "enabled"
-                and system("is-active", DISK) == "active",
-                "Disk timer unavailable",
-            )
+        need(
+            system("show", "-p", "LoadState", "--value", DISK) == "not-found"
+            and not os.path.lexists(UNITS / "timers.target.wants" / DISK),
+            "Old disk timer present",
+        )
         command("/usr/bin/rsnapshot", "configtest")
 
     def validate(self, updated):
+        self._prior_release()
         self.check_files(updated)
         review = runpy.run_path("/usr/local/lib/r14s-7b.py")
         review["load_pins"]()
-        need(len(review["PINS"]) == (66 if updated else 73), "Incomplete manifest")
+        need(len(review["PINS"]) == 66, "Incomplete manifest")
         for name, pin in review["PINS"].items():
             need(review["matches"](Path(name), pin), "Drift at " + name)
         need(review["alias_check"](), "Alias mismatch")
         return review
 
     def apply(self, updated):
-        if updated:
-            system("disable", "--now", DISK)
         for path, (mode, old, new) in self.files.items():
             actual = read(path, mode)
             need(actual in (old, new), "Concurrent edit " + str(path))
             target = new if updated else old
             if target == actual:
                 continue
-            if target is None:
-                path.unlink()
-                self.tx.sync_dir(path.parent)
-            else:
-                self.tx.write(path, target, mode)
-        system("daemon-reload")
-        if not updated:
-            system("enable", "--now", DISK)
+            need(target is not None, "Refusing to remove a script")
+            self.tx.write(path, target, mode)
         self.check_files(updated)
 
     def boot_files(self, install=False):
@@ -219,7 +225,7 @@ class Rollout:
         )
 
     def arm(self, seconds):
-        timer = "r14s-9e-" + os.urandom(12).hex()
+        timer = "r14s-scripts-" + os.urandom(12).hex()
         command(
             "systemd-run",
             "--quiet",
@@ -242,7 +248,7 @@ class Rollout:
         self.apply(False)
         STATE.unlink()
         self.tx.sync_dir(ROOT)
-        print("Original files and active disk timer restored.", flush=True)
+        print("Phase 9E scripts restored.", flush=True)
 
     def recover(self, action):
         with self.tx.locked():
@@ -356,12 +362,7 @@ def production(data, token, verify_only):
     engine = Rollout(data)
     live = module("live", data["live"])
     with engine.tx.locked():
-        previous = engine.tx.read_record()
-        need(
-            isinstance(previous, engine.tx.Confirmed)
-            and previous.release.revision == data["base"],
-            "Expected the confirmed reporting release",
-        )
+        engine._prior_release()
         state = engine.state()
         need(not state or state == engine.revision, "Pending maintenance rollback")
         if state:
@@ -394,7 +395,7 @@ def production(data, token, verify_only):
         "r14s-backup@check",
         "r14s-backup@retention",
         "r14s-kernel-check",
-        "bluew-disk-check",
+        "r14s-mailreports-scan",
         "r14s-monitor-host",
         "r14s-monitor-backup",
     ):
@@ -418,6 +419,6 @@ def production(data, token, verify_only):
     finally:
         signal.alarm(0)
     print(
-        "Phase 9E confirmed. Rollback timer disarmed. Manual rollback retained across reboots.",
+        "Monitoring scripts confirmed. Rollback timer disarmed. Manual rollback retained across reboots.",
         flush=True,
     )

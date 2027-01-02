@@ -89,13 +89,18 @@ def main(args: list[str]) -> int:
     elif opts.action == "prepare":
         cmd = [sys.executable, "-IB", "tools/catalog.py", "--refresh"]
     else:
-        from tools.controller import observe
+        from tools.controller import maintenance, observe
 
         try:
             base = opts.base
+
+            if base is None and maintenance.enabled():
+                base = maintenance.definition()["base"]
             if base is None:
                 report = observe.reporting()
-                unchanged = observe.read_tree("HEAD") == observe.read_tree(report.approved)
+                unchanged = observe.read_tree("HEAD") == observe.read_tree(
+                    report.approved
+                )
                 base = report.audited if unchanged else report.approved
         except (OSError, ValueError, subprocess.SubprocessError):
             sys.exit("Cannot read the committed reporting release")

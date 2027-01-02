@@ -6,6 +6,7 @@ from tools.controller.maintenance import WirePackage
 
 UNITS: Path
 DISK: str
+PREVIOUS_SHA: str
 BOOT: Path
 LINK: Path
 ROOT: Path
@@ -15,6 +16,7 @@ UNIT: str
 
 class Rollout:
     tx: ModuleType
+    base: str
     revision: str
     files: dict[Path, tuple[int, bytes, bytes | None]]
     script: bytes | None

@@ -90,11 +90,10 @@ def run(case: str) -> None:
             say("Checking automatic recovery after reboot.")
         tx.need(not engine.state(), "Recovery still pending")
         engine.validate(False)
-        say("Original bytes, permissions, aliases and active disk timer verified.")
+        say("Phase 9E files, permissions, aliases and retired disk timer verified.")
         delivery()
         return
 
-    system("enable", "--now", rollout.DISK)
     engine.validate(False)
 
     def verify() -> None:
@@ -113,6 +112,13 @@ def run(case: str) -> None:
         elif case == "deploy":
             runpy.run_path("snapshots.py")["verify"]()
             delivery()
+            for name in (
+                "r14s-7b-network.py",
+                "r14s-7b-repository.py",
+                "r14s-mailreports.py",
+            ):
+                runpy.run_path("/usr/local/lib/" + name)
+            say("Loaded network, repository and mail report scripts on Debian 12.")
             mail = rollout.module("mail", DATA["mail"])
             before = set(mail.doveadm("search", "mailbox", "INBOX", "all").splitlines())
             mail.verify_local()

@@ -110,7 +110,7 @@ def verify() -> None:
                 raise RuntimeError("Unchanged configuration lost its hard link")
             restored = root / interval
             run("/usr/bin/rsync", "-a", f"{backup}/", str(restored))
-            expected = KEPT + EXCLUDED if backup == first else KEPT
+            expected = KEPT
             actual = {
                 str(p.relative_to(restored)) for p in restored.rglob("*") if p.is_file()
             }

@@ -147,12 +147,15 @@ def committed(
 
 
 def maintenance_state(
-    revision: str, changes: dict[str, dict[str, str] | None], previous: bool
+    revision: str,
+    changes: dict[str, dict[str, str] | None],
+    previous: bool,
+    name: str = "phase9e",
 ) -> dict[str, dict[str, str] | None]:
     import os
     import stat
 
-    path = Path("/var/lib/r14s-deploy/phase9e.state")
+    path = Path(f"/var/lib/r14s-deploy/{name}.state")
     if not os.path.lexists(path):
         return {}
     info = path.lstat()
@@ -172,7 +175,11 @@ def maintenance_state(
 
 
 def probe_source(
-    revision: str, *, approved: str | None = None, candidate: str | None = None
+    revision: str,
+    *,
+    approved: str | None = None,
+    candidate: str | None = None,
+    scripts: str | None = None,
 ) -> tuple[list[str], str]:
     hostname = "trashbox" if approved else "r14s-lab"
     entries = read_tree(revision)
@@ -200,8 +207,20 @@ def probe_source(
             )
             delta = {**replacements, **dict.fromkeys(current.keys() - latest.keys())}
             update += inspect.getsource(maintenance_state) + (
-                f"entries.update(maintenance_state({candidate!r},{delta!r},bool(previous)))\n"
+                f"phase9e = maintenance_state({candidate!r},{delta!r},bool(previous))\n"
+                "entries.update(phase9e)\n"
             )
+            if scripts:
+                after = read_tree(scripts)
+                if latest.keys() != after.keys():
+                    raise ValueError("Script update must preserve managed paths")
+                revised = catalog.as_dict(
+                    {p: v for p, v in after.items() if latest[p] != v}
+                )
+                update += (
+                    f"entries.update(maintenance_state({scripts!r},{revised!r},"
+                    "bool(phase9e),'scripts'))\n"
+                )
     code = (
         "import hashlib,socket,sys\n"
         "from collections.abc import Mapping\n"
@@ -222,9 +241,10 @@ def production(report: release.ReportingRelease) -> tuple[str, int]:
         raise ValueError("Use an interactive terminal for sudo")
     from tools.controller import maintenance
 
-    candidate = maintenance.definition()["revision"] if maintenance.enabled() else None
+    candidate = maintenance.PHASE9E if maintenance.enabled() else None
+    scripts = maintenance.definition()["revision"] if candidate else None
     entries, code = probe_source(
-        report.audited, approved=report.approved, candidate=candidate
+        report.audited, approved=report.approved, candidate=candidate, scripts=scripts
     )
     command = shlex.join(
         ["sudo", "-p", "SUDO\n", "--", "/usr/bin/python3", "-IB", "-c", code]
@@ -256,6 +276,8 @@ def production(report: release.ReportingRelease) -> tuple[str, int]:
                 base = report.approved
             elif candidate and line.strip() == b"RELEASE " + candidate.encode():
                 base = candidate
+            elif scripts and line.strip() == b"RELEASE " + scripts.encode():
+                base = scripts
             elif line.startswith(b"R14S "):
                 rows.append(line[5:].strip())
     if (
