@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import runpy
 import shlex
 import subprocess
 import sys
@@ -21,12 +22,32 @@ from tools.deployment import rollout
 
 
 class Maintenance(unittest.TestCase):
+    def test_invalid_definition(self):
+        pin = maintenance.definition()
+        for change in (
+            {"extra": "unexpected"},
+            {"base": "HEAD"},
+            {"revision": "G" * 40},
+            {"rollout": None},
+            {"rollout": "0" * 63},
+            {"history": "x" * 64},
+        ):
+            raw = json.dumps({**pin, **change}).encode()
+            with (
+                self.subTest(change=change),
+                patch.object(observe, "git", return_value=raw),
+                patch.object(observe, "revision", side_effect=lambda ref: ref),
+                self.assertRaises(ValueError),
+            ):
+                maintenance.definition()
+
     def test_package(self):
         target = observe.revision("HEAD")
         data = maintenance.package(target)
         self.assertEqual(data["host"], "trashbox")
-        lab = maintenance.package(target, lab=True)
-        self.assertEqual(lab, {**data, "host": "r14s-lab"})
+        drill = runpy.run_path(str(Path(__file__).resolve().parents[1] / "lab/drill"))
+        guest = drill["monitoring_files"](target)["changes.py"]
+        lab = ast.literal_eval(guest.removeprefix("DATA = "))
         for verify in (False, True):
             *argv, code = shlex.split(maintenance.build(data, "a" * 32, verify))
             self.assertEqual(argv, ["sudo", "--", "/usr/bin/python3", "-IBu", "-c"])
@@ -38,18 +59,25 @@ class Maintenance(unittest.TestCase):
                 and isinstance(n.func, ast.Attribute)
                 and n.func.attr == "b64decode"
             ]
-            unpacked = json.loads(
+            unpacked: maintenance.WirePackage = json.loads(
                 zlib.decompress(
                     base64.b64decode(ast.literal_eval(encoded), validate=True)
                 )
             )
-            self.assertEqual(unpacked, data)
-        with (
-            patch.object(rollout.os, "geteuid", return_value=0),
-            patch("socket.gethostname", return_value="sandkasten"),
-        ):
-            with self.assertRaisesRegex(RuntimeError, "Wrong user or host"):
-                rollout.Rollout(data)
+            self.assertEqual(
+                unpacked,
+                {
+                    **data,
+                    "files": {p: list(row) for p, row in data["files"].items()},
+                },
+            )
+            self.assertEqual(lab, {**unpacked, "host": "r14s-lab"})
+            with (
+                patch.object(os, "geteuid", return_value=0),
+                patch("socket.gethostname", return_value="sandkasten"),
+                self.assertRaisesRegex(RuntimeError, "Wrong user or host"),
+            ):
+                rollout.Rollout(unpacked)
         with patch.object(
             maintenance,
             "definition",

@@ -10,8 +10,11 @@ import shlex
 import sys
 import zlib
 from dataclasses import dataclass
+from typing import Literal
 
 from tools.controller import observe, release, transport, upgrade
+
+Action = Literal["deploy", "verify", "rollback"]
 
 
 def helpers(current: str, report: release.ReportingRelease) -> dict[str, str]:
@@ -60,7 +63,13 @@ def prepare() -> Package:
     return Package(report, sources, before, after)
 
 
-def build(package: Package, token: str, client_test=False, *, verify_only=False) -> str:
+def build(
+    package: Package,
+    token: str,
+    client_test: bool = False,
+    *,
+    verify_only: bool = False,
+) -> str:
     sources = package.sources
     data = dict(
         engine=sources["transaction.py"],
@@ -105,7 +114,7 @@ def check() -> None:
     print("Offline packaging passed for local mail, client mail and verification.")
 
 
-def main(action, client_test=False):
+def main(action: Action, client_test: bool = False) -> None:
     if action not in ("deploy", "verify", "rollback") or (
         action != "deploy" and client_test
     ):

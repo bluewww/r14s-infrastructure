@@ -1,3 +1,3 @@
-from typing import Any
+from tools.controller.maintenance import WirePackage
 
-DATA: dict[str, Any]
+DATA: WirePackage

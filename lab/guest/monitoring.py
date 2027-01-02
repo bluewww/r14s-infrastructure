@@ -8,13 +8,17 @@ import time
 import traceback
 from pathlib import Path
 from types import ModuleType
+from typing import TYPE_CHECKING
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from changes import DATA
 
-rollout = ModuleType("rollout")
-exec(compile(DATA["engine"], "rollout.py", "exec"), vars(rollout))
+if TYPE_CHECKING:
+    import rollout
+else:
+    rollout = ModuleType("rollout")
+    exec(compile(DATA["engine"], "rollout.py", "exec"), vars(rollout))
 engine = rollout.Rollout(DATA)
 tx = engine.tx
 command = rollout.command

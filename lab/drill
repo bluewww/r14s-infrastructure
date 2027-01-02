@@ -77,10 +77,10 @@ def restore(disk):
         return info
 
 
-def monitoring_files(target):
+def monitoring_files(target: str) -> dict[str, str]:
     from tools.controller import maintenance
 
-    data = maintenance.package(target, lab=True)
+    data = maintenance.wire_package(maintenance.package(target, lab=True))
     return {
         "disk_fixture.py": (GUEST / "disk_fixture.py").read_text(),
         "monitoring.py": (GUEST / "monitoring.py").read_text(),

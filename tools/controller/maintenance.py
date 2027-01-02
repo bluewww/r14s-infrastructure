@@ -5,12 +5,15 @@ import base64
 import hashlib
 import json
 import os
+import re
 import secrets
 import shlex
 import subprocess
 import sys
 import zlib
+from typing import Generic, Literal, TypedDict, TypeVar
 
+from tools import catalog
 from tools.controller import deploy, observe, release, transport
 
 DEFINITION = "releases/maintenance.json"
@@ -37,7 +40,34 @@ UPDATED = {
 }
 
 
-def changes(old, new):
+class MaintenanceDefinition(TypedDict):
+    base: str
+    revision: str
+    rollout: str
+    history: str
+
+
+Row = TypeVar("Row")
+
+
+class Payload(TypedDict, Generic[Row]):
+    files: dict[str, Row]
+    base: str
+    revision: str
+    host: Literal["r14s-lab", "trashbox"]
+    engine: str
+    history: str
+    tx: str
+    live: str
+    mail: str
+
+
+FileChange = tuple[int, str, str | None]
+MaintenancePackage = Payload[FileChange]
+WirePackage = Payload[list[int | str | None]]
+
+
+def changes(old: catalog.Catalog, new: catalog.Catalog) -> None:
     changed = {p for p in old.keys() & new.keys() if old[p] != new[p]}
     if (
         changed != UPDATED
@@ -48,29 +78,33 @@ def changes(old, new):
         raise ValueError("Expected only the monitoring and snapshot changes")
 
 
-def enabled():
+def enabled() -> bool:
     return bool(observe.git("ls-tree", "HEAD", "--", DEFINITION))
 
 
-def definition(ref="HEAD"):
+def definition(ref: str = "HEAD") -> MaintenanceDefinition:
     pin = json.loads(
         observe.git("show", ref + ":" + DEFINITION),
         object_pairs_hook=release.unique_fields,
     )
     if (
         not isinstance(pin, dict)
-        or set(pin) != {"base", "revision", "rollout", "history"}
+        or pin.keys() != MaintenanceDefinition.__required_keys__
         or not all(isinstance(v, str) for v in pin.values())
-        or any(
-            len(pin[k]) != 40 or observe.revision(pin[k]) != pin[k]
-            for k in ("base", "revision")
-        )
+        or not all(re.fullmatch("[0-9a-f]{64}", pin[k]) for k in ("rollout", "history"))
+        or not all(re.fullmatch("[0-9a-f]{40}", pin[k]) for k in ("base", "revision"))
+        or any(observe.revision(pin[k]) != pin[k] for k in ("base", "revision"))
     ):
         raise ValueError("Invalid maintenance definition")
-    return pin
+    return MaintenanceDefinition(
+        base=pin["base"],
+        revision=pin["revision"],
+        rollout=pin["rollout"],
+        history=pin["history"],
+    )
 
 
-def package(target, *, lab=False):
+def package(target: str, *, lab: bool = False) -> MaintenancePackage:
     pin = definition(target)
     report = observe.reporting(target)
     base, revision = pin["base"], pin["revision"]
@@ -88,7 +122,7 @@ def package(target, *, lab=False):
             raise ValueError("Unreviewed deployment helper " + name)
         ast.parse(raw, feature_version=(3, 11))
         sources[name] = raw.decode()
-    files = {}
+    files: dict[str, FileChange] = {}
     for path in sorted(UPDATED | RETIRED):
         before = observe.git("show", base + ":files" + path).decode()
         after = None
@@ -96,8 +130,8 @@ def package(target, *, lab=False):
             after = observe.git("show", revision + ":files" + path).decode()
             if path.endswith(".py"):
                 ast.parse(after, feature_version=(3, 11))
-        files[path] = [int(old[path].mode, 8), before, after]
-    return dict(
+        files[path] = (int(old[path].mode, 8), before, after)
+    return MaintenancePackage(
         files=files,
         base=base,
         revision=revision,
@@ -110,14 +144,19 @@ def package(target, *, lab=False):
     )
 
 
-def prepare():
+def prepare() -> MaintenancePackage:
     if observe.git("status", "--porcelain"):
         raise RuntimeError("Expected a clean checkout")
     return package(observe.revision("HEAD"))
 
 
-def build(data, token, verify_only=False):
-    packed = base64.b64encode(zlib.compress(json.dumps(data).encode(), 9)).decode()
+def wire_package(data: MaintenancePackage) -> WirePackage:
+    return {**data, "files": {path: list(row) for path, row in data["files"].items()}}
+
+
+def build(data: MaintenancePackage, token: str, verify_only: bool = False) -> str:
+    raw = json.dumps(wire_package(data)).encode()
+    packed = base64.b64encode(zlib.compress(raw, 9)).decode()
     program = f"""import base64,json,zlib
 data=json.loads(zlib.decompress(base64.b64decode({packed!r})))
 exec(compile(data['engine'],'rollout.py','exec'))
@@ -134,7 +173,7 @@ except Exception as exc:
     return command
 
 
-def check():
+def check() -> None:
     data = prepare()
     for verify in (False, True):
         build(data, "0" * 32, verify)
@@ -143,7 +182,7 @@ def check():
     )
 
 
-def check_timer():
+def check_timer() -> None:
     source = """import socket,subprocess
 if socket.gethostname() != "trashbox":
     raise SystemExit(1)
@@ -167,7 +206,7 @@ if active.strip():
     print("Confirmed over fresh SSH that no Phase 9E rollback timer remains active.")
 
 
-def main(action, client_test):
+def main(action: deploy.Action, client_test: bool) -> None:
     if client_test:
         raise ValueError("The maintenance release uses the automatic alias test")
     if not sys.stdin.isatty() or os.getuid() == 0:
