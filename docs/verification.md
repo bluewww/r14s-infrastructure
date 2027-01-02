@@ -21,15 +21,12 @@ The install uses cached wheels. Recovery uses only `requirements.txt`.
 Run `./infra lint` for Ruff, Python import checks, ty and ShellCheck.
 Both commands show failure details by default. Run `./infra lint --verbose`
 or `./infra check --verbose` to see output from successful steps too.
-Neither command rewrites managed files. Fix all new diagnostics before committing.
+Neither command rewrites managed files. Fix all diagnostics before committing.
 
-Ruff and ty check Python under `files/` against the server's Python 3.11.
-The [known findings](../tests/managed-diagnostics.json) apply only to the
-listed script versions, tools, rules, lines and columns. The checker ignores
-the generated manifest digest when it identifies the daily review script.
-Run `./infra lint --verbose` to see the known findings. When a script changes,
-fix its findings and remove its entry. Review the new script in a separate
-release before deployment.
+Ruff and ty check the managed scripts in `files/` for Python 3.11.
+The [ConfigObj stub](../tests/stubs/configobj.pyi) describes the Certbot
+configuration reader installed on the server. It stays out of the recovery
+archive.
 
 Ansible Core 2.20.12 imports deprecated DSA types from cryptography 51.0.1
 even for local checks. The check runner filters that import warning only.
@@ -113,7 +110,12 @@ rollback, timeout and reboot with both versions. The installer compares the
 saved helper byte for byte, so a different helper needs a recovery plan for
 existing installations.
 
-After committing, [check the release offline](changes.md#check-the-release-offline).
+The maintenance packaging tests use a temporary checkout of the pinned
+configuration. They verify that both deployment and rehearsal reject a script
+change even after its checksums are refreshed.
+
+Run the [offline release check](changes.md#check-the-release-offline) in a
+clean checkout of the approved release.
 
 ## Check a restore
 

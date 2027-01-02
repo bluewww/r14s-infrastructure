@@ -1,9 +1,12 @@
 """Exercise the package checks with a synthetic Debian package inventory."""
 
+import io
 import json
+import os
 import runpy
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -14,6 +17,60 @@ scope = collector["integrity"].__globals__
 
 
 class Collector(unittest.TestCase):
+    def test_kernel_comparison_requires_both_versions(self):
+        for versions, mismatch in (
+            ("NEEDRESTART-KCUR: 1", None),
+            ("NEEDRESTART-KCUR: 1\nNEEDRESTART-KEXP: 1", 0),
+            ("NEEDRESTART-KCUR: 1\nNEEDRESTART-KEXP: 2", 1),
+        ):
+            with (
+                self.subTest(versions=versions),
+                patch.dict(
+                    scope, run=lambda *a, **kw: "NEEDRESTART-VER: 3\n" + versions
+                ),
+            ):
+                report = collector["packages"]()
+                self.assertEqual(report.get("kernel_mismatch"), mismatch)
+
+    def test_partial_metrics_expose_only_status_to_heartbeat(self):
+        def host():
+            raise ValueError("private output")
+
+        def apt():
+            return {"upgrade_errors": 2, "upgrade_names": ["postfix"]}
+
+        def integrity():
+            return {"integrity_code": 3}
+
+        files = {}
+        log = io.StringIO()
+        with (
+            patch.dict(os.environ),
+            patch("os.geteuid", return_value=0),
+            patch.dict(
+                scope,
+                host=host,
+                apt=apt,
+                integrity=integrity,
+                mail_logs=dict,
+                history=dict,
+                packages=dict,
+                support=dict,
+                write_json=lambda path, data, mode: files.update({path.name: data}),
+            ),
+            redirect_stdout(log),
+            self.assertRaises(SystemExit) as stopped,
+        ):
+            collector["collect"]()
+        self.assertEqual(stopped.exception.code, 1)
+        self.assertEqual(files["metrics.json"]["errors"], ["host", "integrity"])
+        self.assertEqual(files["metrics.json"]["apt"], apt())
+        self.assertEqual(
+            files["status.json"],
+            {"stamp": collector["NOW"], "partial": True, "upgrade_errors": 2},
+        )
+        self.assertNotIn("private output", log.getvalue())
+
     def test_certificate_expiry_from_restored_files(self):
         def command(*args):
             if args[0] == "systemctl":

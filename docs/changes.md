@@ -6,7 +6,11 @@ the command finishes.
 
 ## Check the release offline
 
-Run these commands from the repository root.
+Use a clean checkout of the approved release for these commands.
+Commit `46b9cfd` contains the Phase 9E definition and matching managed files.
+Later script edits belong to a future release. Run `./infra check` to verify
+those edits. The release check, deployment and update rehearsal refuse a
+checkout whose managed files differ from the pinned configuration.
 
 ```sh
 ./infra check

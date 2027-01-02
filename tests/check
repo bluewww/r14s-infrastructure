@@ -36,10 +36,10 @@ playbook() {
     PYTHONWARNINGS="$dsa${PYTHONWARNINGS:+,$PYTHONWARNINGS}" .venv/bin/ansible-playbook "$@"
 }
 python_sources=(tools lab workstation tests infra lab/drill lab/base/run-stage)
-check 'Ruff' .venv/bin/ruff check "${python_sources[@]}"
+check 'Ruff' .venv/bin/ruff check "${python_sources[@]}" files
 check 'Python import boundaries' python3 -IB tests/check_imports.py
 check 'ty' .venv/bin/ty check "${python_sources[@]}"
-check 'Managed Python (Ruff and ty)' python3 -IB tests/check_managed.py
+check 'Managed Python (ty 3.11)' .venv/bin/ty check --python-version 3.11 files
 check 'ShellCheck' shell_checks
 if "$lint"; then
     exit 0

@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import TypeGuard, TypedDict
 from zoneinfo import ZoneInfo
 
 STATE = Path("/var/lib/r14s-health")
@@ -23,6 +24,8 @@ PROGRAM = "/usr/local/lib/r14s-health.py"
 DAY = 86400
 NOW = int(time.time())
 ZURICH = ZoneInfo("Europe/Zurich")
+
+Metrics = dict[str, int | list[str]]
 
 
 def monday(now):
@@ -245,7 +248,7 @@ def run(*args, **kw):
     return command(*args, **kw)[0]
 
 
-def mail_logs():
+def mail_logs() -> Metrics:
     raw = run(
         "/usr/bin/python3",
         "-IB",
@@ -291,7 +294,7 @@ def names(entries, *, units=False):
     return sorted(result)[:24]
 
 
-def packages():
+def packages() -> Metrics:
     out = {}
     text = run("/usr/sbin/needrestart", "-b", "-r", "l", "-k", "-l", timeout=90)
     if "NEEDRESTART-VER:" not in text:
@@ -300,15 +303,14 @@ def packages():
     out["restart_services"] = len(services)
     out["service_names"] = names(services, units=True)
     out["restart_sessions"] = text.count("NEEDRESTART-SESS:")
-    versions = [
-        re.search(r"(?m)^NEEDRESTART-K" + n + r": (\S+)", text) for n in ("CUR", "EXP")
-    ]
-    if all(versions):
-        out["kernel_mismatch"] = int(versions[0][1] != versions[1][1])
+    current = re.search(r"(?m)^NEEDRESTART-KCUR: (\S+)", text)
+    expected = re.search(r"(?m)^NEEDRESTART-KEXP: (\S+)", text)
+    if current and expected:
+        out["kernel_mismatch"] = int(current[1] != expected[1])
     return out
 
 
-def support():
+def support() -> Metrics:
     values = {}
     for name in ("ended", "limited", "earlyend"):
         raw = run("/usr/bin/check-support-status", "--no-heading", "--type", name)
@@ -321,7 +323,7 @@ def support():
     return values
 
 
-def inventory():
+def inventory() -> tuple[dict[str, str], dict[str, str]]:
     # Use the same binary package names and states as Debian 12's debsums.
     rows = run(
         "/usr/bin/dpkg-query",
@@ -361,7 +363,13 @@ def fingerprint(packages, kernel):
     return h.hexdigest()
 
 
-def scan_packages(packages):
+class PackageScan(TypedDict):
+    code: int
+    changed: list[str]
+    checked: int
+
+
+def scan_packages(packages: dict[str, str]) -> PackageScan:
     if not packages:
         raise ValueError("Empty package group")
     stderr, code = command(
@@ -391,7 +399,7 @@ def scan_packages(packages):
     }
 
 
-def valid(result, packages):
+def valid(result: object, packages: dict[str, str]) -> TypeGuard[PackageScan]:
     if not isinstance(result, dict):
         return False
     code, changed, checked = (result.get(k) for k in ("code", "changed", "checked"))
@@ -460,7 +468,8 @@ def kernel_job():
         result = scan_packages(kernels)
     if fingerprint(inventory()[0], True) != stamp:
         raise RuntimeError("Kernel packages changed during check")
-    result.update(
+    result = dict(
+        result,
         inventory=stamp,
         reported=NOW,
         boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
@@ -498,7 +507,7 @@ def completed(result):
     )
 
 
-def integrity():
+def integrity() -> Metrics:
     kernels, others = inventory()
     stamp = fingerprint(others, False)
     cache = STATE / "package.json"
@@ -519,13 +528,13 @@ def integrity():
             or result.get("inventory") != fingerprint(kernels, True)
             or result.get("boot")
             != Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-            or type(result.get("reported")) is not int
-            or not 0 <= NOW - result["reported"] < 600
+            or type(reported := result.get("reported")) is not int
+            or not 0 <= NOW - reported < 600
             or not completed(result)
         ):
             raise ValueError("No current kernel check")
     except (ValueError, OSError, TypeError, RuntimeError, subprocess.SubprocessError):
-        result = {"code": 1, "changed": [], "checked": 0}
+        result = PackageScan(code=1, changed=[], checked=0)
     if inventory() != (kernels, others):
         raise RuntimeError("Package list changed during check")
     changed = set(base["changed"] + result["changed"])
@@ -544,7 +553,7 @@ def integrity():
     return combined
 
 
-def apt():
+def apt() -> Metrics:
     info = {"reboot": int(Path("/run/reboot-required").exists())}
     for label, filename in (
         ("apt_lists", "update-stamp"),
@@ -582,7 +591,7 @@ def apt():
     return info
 
 
-def host():
+def host() -> Metrics:
     fs = os.statvfs("/")
     used = fs.f_blocks - fs.f_bfree
     failed = run(
@@ -599,7 +608,10 @@ def host():
     }
     mem = Path("/proc/meminfo").read_text()
     for name in ("MemTotal", "MemAvailable", "SwapTotal", "SwapFree"):
-        data[name] = int(re.search(r"(?m)^" + name + r":\s*(\d+)", mem)[1]) // 1024
+        match = re.search(r"(?m)^" + name + r":\s*(\d+)", mem)
+        if not match:
+            raise ValueError("Missing memory counter")
+        data[name] = int(match[1]) // 1024
     for tag, domain in (
         ("web", "r14s.ch"),
         ("mail", "mail.r14s.ch"),
@@ -620,7 +632,7 @@ def host():
     return data
 
 
-def history():
+def history() -> Metrics:
     data = {}
     for name in ("initial", "mail", "full", "retention", "check", "daily", "weekly"):
         local = name in ("daily", "weekly")
@@ -679,7 +691,7 @@ def write_json(path, data, mode):
             Path(f.name).unlink(missing_ok=True)
 
 
-def collect():
+def collect() -> None:
     if os.geteuid() != 0:
         raise PermissionError
     os.environ.clear()
@@ -690,12 +702,12 @@ def collect():
         DEBIAN_FRONTEND="noninteractive",
         NEEDRESTART_MODE="l",
     )
-    result = {"stamp": NOW}
+    result: dict[str, Metrics] = {}
     errors = []
     for group in (mail_logs, host, history, apt, packages, support, integrity):
         try:
             result[group.__name__] = group()
-            if group is integrity and result["integrity"]["integrity_code"] & 1:
+            if group is integrity and result["integrity"]["integrity_code"] in (1, 3):
                 errors.append("integrity")
                 print("Unavailable integrity incomplete", flush=True)
         except (
@@ -709,8 +721,7 @@ def collect():
         ) as exc:
             print("Unavailable", group.__name__, type(exc).__name__, flush=True)
             errors.append(group.__name__)
-    result["errors"] = errors
-    write_json(STATE / "metrics.json", result, 0o640)
+    write_json(STATE / "metrics.json", {"stamp": NOW, **result, "errors": errors}, 0o640)
     # The heartbeat account only needs timestamps and health flags.
     write_json(
         STATE / "status.json",

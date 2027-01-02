@@ -11,6 +11,7 @@ import ssl
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -78,7 +79,10 @@ def require(value):
         raise ValueError("check failed")
 
 
-def collect(checks):
+Check = tuple[str, Callable[[], None]]
+
+
+def collect(checks: list[Check]) -> list[str]:
     failures = []
     for name, check in checks:
         try:
@@ -90,24 +94,33 @@ def collect(checks):
     return failures
 
 
-def tls_check(port, external=False):
+class LoopbackSMTP(smtplib.SMTP):
+    def _get_socket(self, host: str, port: int, timeout: float) -> socket.socket:
+        return socket.create_connection(("127.0.0.1", port), timeout=timeout)
+
+
+def certificate(sock: socket.socket | None) -> None:
+    if not isinstance(sock, ssl.SSLSocket):
+        raise ValueError("missing TLS socket")
+    cert = sock.getpeercert()
+    expires = cert.get("notAfter") if cert else None
+    require(
+        isinstance(expires, str)
+        and ssl.cert_time_to_seconds(expires) - time.time() > 14 * DAY
+    )
+
+
+def tls_check(port: int, external: bool = False) -> None:
     name = "r14s.ch" if port == 443 else MAIL
-    addr = name if external else "127.0.0.1"
     ctx = ssl.create_default_context()
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
 
-    def certificate(s):
-        cert = s.getpeercert()
-        require(ssl.cert_time_to_seconds(cert["notAfter"]) - time.time() > 14 * DAY)
-
-    if port == 25 or port == 587:
-        # Connect to loopback for service checks while using the public TLS name.
-        smtp = smtplib.SMTP(timeout=6, local_hostname="r14s.ch")
+    if port in (25, 587):
+        client = smtplib.SMTP if external else LoopbackSMTP
+        smtp = client(name, port, timeout=6, local_hostname="r14s.ch")
         try:
-            require(smtp.connect(addr, port)[0] == 220)
             require(smtp.ehlo()[0] == 250)
             require(smtp.has_extn("starttls") and not smtp.has_extn("auth"))
-            smtp._host = name  # SNI and hostname validation when using loopback
             require(smtp.starttls(context=ctx)[0] == 220)
             certificate(smtp.sock)
             require(smtp.ehlo()[0] == 250)
@@ -117,6 +130,7 @@ def tls_check(port, external=False):
         finally:
             smtp.close()
     else:
+        addr = name if external else "127.0.0.1"
         with (
             socket.create_connection((addr, port), timeout=6) as sock,
             ctx.wrap_socket(sock, server_hostname=name) as tls,
@@ -255,10 +269,7 @@ def sts():
         socket.create_connection(("127.0.0.1", 443), timeout=6) as raw,
         ssl.create_default_context().wrap_socket(raw, server_hostname=name) as sock,
     ):
-        require(
-            ssl.cert_time_to_seconds(sock.getpeercert()["notAfter"]) - time.time()
-            > 14 * DAY
-        )
+        certificate(sock)
         sock.sendall(
             b"GET /.well-known/mta-sts.txt HTTP/1.1\r\nHost: mta-sts.r14s.ch\r\nConnection: close\r\n\r\n"
         )
@@ -322,7 +333,9 @@ def host(notify):
         "etckeeper.timer",
     ]
     units = check_units(services + timers)
-    checks = [(s, lambda s=s: running(units[s])) for s in services + timers]
+    checks: list[Check] = [
+        (s, lambda s=s: running(units[s])) for s in services + timers
+    ]
     checks += [
         ("mta-sts", sts),
         ("disk-or-inodes", lambda: filesystem(notify)),

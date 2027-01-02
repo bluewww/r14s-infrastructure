@@ -7,4 +7,4 @@ select = ["E9", "F", "B006", "B008", "B904", "BLE001"]
 
 [tool.ty.environment]
 python-version = "3.13"
-extra-paths = ["tools", "tools/controller", "tools/deployment", "workstation"]
+extra-paths = ["tools", "tools/controller", "tools/deployment", "workstation", "tests/stubs"]

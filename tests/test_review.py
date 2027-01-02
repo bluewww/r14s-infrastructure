@@ -1,13 +1,16 @@
 """Exercise the daily checks against the recovery files without root."""
 
+import io
 import os
 import runpy
 import stat
 import subprocess
 import sys
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import catalog
@@ -17,6 +20,61 @@ scope = worker["matches"].__globals__
 
 
 class Review(unittest.TestCase):
+    def test_invalid_renewal_section(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "cli.ini").touch()
+        hooks = root / "renewal-hooks/deploy"
+        hooks.mkdir(parents=True)
+        for name in ("r14s-mail", "r14s-mta-sts"):
+            (hooks / name).touch(mode=0o700)
+        configobj = Mock()
+        configobj.ConfigObj.return_value = {"renewalparams": "invalid"}
+        with (
+            patch.dict(sys.modules, configobj=configobj),
+            patch.dict(scope, Path=lambda path: root, safe_file=lambda path: True),
+        ):
+            self.assertFalse(worker["renewal"]())
+
+    def test_jail_status(self):
+        for status in (
+            "Currently banned: 0",
+            "Banned IP list:",
+            "Currently banned: 1\nBanned IP list:",
+        ):
+            with (
+                self.subTest(status=status),
+                patch.dict(scope, output=Mock(return_value=status)),
+                self.assertRaises(ValueError),
+            ):
+                worker["jail_status"]("sshd")
+        for addresses in ([], ["192.0.2.1", "2001:db8::1"]):
+            status = f"Currently banned: {len(addresses)}\nBanned IP list: {' '.join(addresses)}"
+            with patch.dict(scope, output=Mock(return_value=status)):
+                self.assertEqual(
+                    list(map(str, worker["jail_status"]("sshd"))), addresses
+                )
+
+    def test_incomplete_review_retries_without_logging_details(self):
+        report = {"critical": []}
+        with (
+            patch.dict(
+                scope,
+                drift=Mock(side_effect=PermissionError("private path")),
+                storage=Mock(),
+                certificate_checks=Mock(),
+                bans=Mock(side_effect=[ValueError("private IP"), ([], 3)]),
+                BOOT=Mock(read_text=Mock(return_value="boot")),
+            ),
+            patch("time.sleep"),
+            redirect_stdout(io.StringIO()) as log,
+        ):
+            worker["review"](report)
+        self.assertEqual(
+            report["critical"], [["Configuration", "Check did not complete."]]
+        )
+        self.assertEqual(report["bans_checked"], 3)
+        self.assertNotIn("private", log.getvalue())
+
     def test_postfix_daemons(self):
         events = runpy.run_path(str(catalog.FILES / "usr/local/lib/r14s-health.py"))["events"]
         for name in ("master", "qmgr", "smtp", "smtpd"):

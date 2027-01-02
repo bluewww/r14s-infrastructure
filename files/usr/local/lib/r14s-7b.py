@@ -1,4 +1,3 @@
-import collections
 import datetime
 import hashlib
 import json
@@ -10,6 +9,7 @@ import ssl
 import stat
 import subprocess
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -180,6 +180,8 @@ def renewal():
         if not safe_file(conf) or conf.resolve() != conf:
             return False
         params = ConfigObj(str(conf), interpolation=False, file_error=True)["renewalparams"]
+        if not isinstance(params, Mapping):
+            return False
         expected = {"renew_hook": str(deploy / hook)} if hook else {}
         hooks = {k: v for k, v in params.items() if k.endswith(("_hook", "-hook"))}
         if params.get("authenticator") != auth or hooks != expected:
@@ -261,11 +263,11 @@ def dkim():
 
 ZONE = "/etc/firewalld/zones/public.xml"
 WORKER = "/usr/local/lib/r14s-7b.py"
-MANIFEST_SHA = "3dbfe95f5a51a029d09f1a87ef4f8de6e34b89ded27a87869f20f042b9f0272e"
+MANIFEST_SHA = "61b5924ee620a51e0868d914148fc26b28a5e2245c1529c3e2434ce552d6931b"
 MODES = {}
 
 
-def equivalent_zone(raw):
+def equivalent_zone(raw: bytes) -> bool:
     try:
         zone = ElementTree.fromstring(raw)
     except (ElementTree.ParseError, ValueError, LookupError):
@@ -282,7 +284,7 @@ def equivalent_zone(raw):
                 or (child.text or "").strip()):
             return False
         names.append(child.attrib["name"])
-    return sorted(names) == EXPECTED["Firewall"]["permanent"]["services"]
+    return sorted(names) == PUBLIC_SERVICES
 
 
 def matches(path, pin):
@@ -469,9 +471,82 @@ def mail_size():
     return {}
 
 
-
-EXPECTED={'Firewall': {'nft': {'forward_hooks': 1, 'input_hooks': 1, 'nat_rules': 0, 'pcp_port_in_accept_rule': False, 'public_input_chain': True, 'simple_tcp_accepts': [22, 25, 80, 143, 443, 465, 587, 993]}, 'permanent': {'additional_services': 0, 'direct_rules': 0, 'forwarding': False, 'masquerade': False, 'other_openings': {'forward-ports': False, 'protocols': False, 'source-ports': False, 'sources': False}, 'policies': 1, 'rich_rule_count': 0, 'services': ['dhcpv6-client', 'http', 'https', 'imap', 'imaps', 'smtp', 'smtp-submission', 'smtps', 'ssh'], 'simple_ports': [], 'target_default': True}, 'runtime': {'active_nonpublic': 0, 'additional_services': 0, 'default_public': True, 'direct_rules': 0, 'forwarding': False, 'masquerade': False, 'other_openings': {'forward-ports': False, 'protocols': False, 'source-ports': False, 'sources': False}, 'policies': 1, 'rich_rule_count': 0, 'services': ['dhcpv6-client', 'http', 'https', 'imap', 'imaps', 'smtp', 'smtp-submission', 'smtps', 'ssh'], 'simple_ports': [], 'target_default': True}}, 'SSH': {'allowagentforwarding': 'no', 'allowstreamlocalforwarding': 'local', 'allowtcpforwarding': 'no', 'disableforwarding': 'no', 'gatewayports': 'no', 'kbdinteractiveauthentication': 'no', 'match_blocks': 0, 'maxauthtries': '6', 'passwordauthentication': 'no', 'permitlisten': 'any', 'permitopen': 'any', 'permitrootlogin': 'no', 'permittunnel': 'no', 'pubkeyauthentication': 'yes', 'x11forwarding': 'no'}, 'Mail and ports': {'auth_mechanisms': 'plain login', 'disable_plaintext_auth': 'yes', 'mail_tls_only_auth': True, 'non_loopback_tcp': [22, 25, 80, 143, 443, 465, 587, 993], 'non_loopback_udp': [], 'passdb_drivers': 1, 'passdb_pam': True, 'postfix_sender_map': True, 'ssl': 'required', 'ssl_min_protocol': 'TLSv1.2', 'userdb_drivers': 1, 'userdb_pam': False, 'virtual_db_not_older': True}, 'Renewal hooks': True}
-PINS={}
+PUBLIC_SERVICES = [
+    "dhcpv6-client",
+    "http",
+    "https",
+    "imap",
+    "imaps",
+    "smtp",
+    "smtp-submission",
+    "smtps",
+    "ssh",
+]
+PUBLIC_ZONE = {
+    "additional_services": 0,
+    "direct_rules": 0,
+    "forwarding": False,
+    "masquerade": False,
+    "other_openings": {
+        "forward-ports": False,
+        "protocols": False,
+        "source-ports": False,
+        "sources": False,
+    },
+    "policies": 1,
+    "rich_rule_count": 0,
+    "simple_ports": [],
+    "target_default": True,
+    "services": PUBLIC_SERVICES,
+}
+EXPECTED = {
+    "Firewall": {
+        "nft": {
+            "forward_hooks": 1,
+            "input_hooks": 1,
+            "nat_rules": 0,
+            "pcp_port_in_accept_rule": False,
+            "public_input_chain": True,
+            "simple_tcp_accepts": [22, 25, 80, 143, 443, 465, 587, 993],
+        },
+        "permanent": PUBLIC_ZONE,
+        "runtime": {**PUBLIC_ZONE, "active_nonpublic": 0, "default_public": True},
+    },
+    "SSH": {
+        "allowagentforwarding": "no",
+        "allowstreamlocalforwarding": "local",
+        "allowtcpforwarding": "no",
+        "disableforwarding": "no",
+        "gatewayports": "no",
+        "kbdinteractiveauthentication": "no",
+        "match_blocks": 0,
+        "maxauthtries": "6",
+        "passwordauthentication": "no",
+        "permitlisten": "any",
+        "permitopen": "any",
+        "permitrootlogin": "no",
+        "permittunnel": "no",
+        "pubkeyauthentication": "yes",
+        "x11forwarding": "no",
+    },
+    "Mail and ports": {
+        "auth_mechanisms": "plain login",
+        "disable_plaintext_auth": "yes",
+        "mail_tls_only_auth": True,
+        "non_loopback_tcp": [22, 25, 80, 143, 443, 465, 587, 993],
+        "non_loopback_udp": [],
+        "passdb_drivers": 1,
+        "passdb_pam": True,
+        "postfix_sender_map": True,
+        "ssl": "required",
+        "ssl_min_protocol": "TLSv1.2",
+        "userdb_drivers": 1,
+        "userdb_pam": False,
+        "virtual_db_not_older": True,
+    },
+    "Renewal hooks": True,
+}
+PINS = {}
 """Scheduled review. The launcher adds selected read-only audit functions and expected settings."""
 
 import ipaddress
@@ -618,15 +693,15 @@ def ban_rules(rules, ip, jail):
     return False
 
 
-def jail_status(jail):
+def jail_status(jail: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
     status = output("/usr/bin/fail2ban-client", "status", jail)
-    banned = int(re.search(r"Currently banned:\s*(\d+)", status)[1])
-    ips = [
-        ipaddress.ip_address(x)
-        for x in re.search(r"Banned IP list:[ \t]*(.*)", status)[1].split()
-    ]
-    if banned != len(ips):
-        raise ValueError
+    banned = re.search(r"Currently banned:[ \t]*(\d+)", status)
+    addresses = re.search(r"Banned IP list:[ \t]*(.*)", status)
+    if not banned or not addresses:
+        raise ValueError("Incomplete jail status")
+    ips = [ipaddress.ip_address(x) for x in addresses[1].split()]
+    if int(banned[1]) != len(ips):
+        raise ValueError("Inconsistent jail status")
     return ips
 
 
@@ -893,6 +968,20 @@ def drift(report):
         )
 
 
+CHECK_ERRORS = (
+    OSError,
+    subprocess.SubprocessError,
+    ImportError,
+    SyntaxError,
+    ValueError,
+    LookupError,
+    TypeError,
+    AttributeError,
+    OverflowError,
+    RuntimeError,
+)
+
+
 def review(report):
     for label, fn in (
         ("Configuration", drift),
@@ -901,7 +990,7 @@ def review(report):
     ):
         try:
             fn(report)
-        except Exception as exc:
+        except CHECK_ERRORS as exc:
             print("Incomplete", label, type(exc).__name__, flush=True)
             report["critical"].append([label, "Check did not complete."])
     for attempt in range(2):
@@ -910,7 +999,7 @@ def review(report):
             if not missing:
                 report["bans_checked"] = count
                 break
-        except Exception:
+        except (OSError, subprocess.SubprocessError, ValueError, IndexError):
             missing = ["jail status"]
         if attempt == 0:
             time.sleep(3)
@@ -985,7 +1074,7 @@ def main(kind):
             review(report)
         elif recovery(report) is False:
             return
-    except Exception as exc:
+    except CHECK_ERRORS as exc:
         print("Incomplete", kind, type(exc).__name__, flush=True)
         report["critical"].append(
             ["Checks", "Could not finish the " + kind + " check."]

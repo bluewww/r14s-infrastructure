@@ -10,6 +10,7 @@ import socket
 import ssl
 import subprocess
 import time
+from collections.abc import Callable
 
 MX = "mail.r14s.ch"
 STS = "mta-sts.r14s.ch"
@@ -108,41 +109,44 @@ def ssh_banner():
         return conn.recv(256).startswith(b"SSH-2.0-")
 
 
-def leaf(s):
-    return hashlib.sha256(s.getpeercert(True)).hexdigest()
+def leaf(s: socket.socket | None) -> str | None:
+    if not isinstance(s, ssl.SSLSocket):
+        return None
+    der = s.getpeercert(binary_form=True)
+    return hashlib.sha256(der).hexdigest() if der else None
 
 
-def endpoint(port, name=MX):
+def endpoint(port: int, name: str = MX) -> str | None:
     ctx = ssl.create_default_context()
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     if port in (25, 465, 587):
-        cls = smtplib.SMTP_SSL if port == 465 else smtplib.SMTP
-        with cls(
-            name,
-            port,
-            timeout=7,
-            local_hostname=DOMAIN,
-            **({"context": ctx} if port == 465 else {}),
-        ) as client:
+        if port == 465:
+            smtp = smtplib.SMTP_SSL(
+                name, port, timeout=7, local_hostname=DOMAIN, context=ctx
+            )
+        else:
+            smtp = smtplib.SMTP(name, port, timeout=7, local_hostname=DOMAIN)
+        with smtp:
             if port != 465:
-                if client.ehlo()[0] != 250 or client.has_extn("auth"):
+                if smtp.ehlo()[0] != 250 or smtp.has_extn("auth"):
                     return None
-                client.starttls(context=ctx)
-            if client.ehlo()[0] != 250 or client.has_extn("auth") != (port != 25):
+                smtp.starttls(context=ctx)
+            if smtp.ehlo()[0] != 250 or smtp.has_extn("auth") != (port != 25):
                 return None
-            return leaf(client.sock)
+            return leaf(smtp.sock)
     if port in (143, 993):
-        cls = imaplib.IMAP4_SSL if port == 993 else imaplib.IMAP4
-        with cls(
-            name, port, timeout=7, **({"ssl_context": ctx} if port == 993 else {})
-        ) as client:
+        if port == 993:
+            imap = imaplib.IMAP4_SSL(name, port, timeout=7, ssl_context=ctx)
+        else:
+            imap = imaplib.IMAP4(name, port, timeout=7)
+        with imap:
             if port == 143:
-                if "STARTTLS" not in client.capabilities:
+                if "STARTTLS" not in imap.capabilities:
                     return None
-                client.starttls(ctx)
-            if client.capability()[0] != "OK":
+                imap.starttls(ctx)
+            if imap.capability()[0] != "OK":
                 return None
-            return leaf(client.sock)
+            return leaf(imap.sock)
     conn = http.client.HTTPSConnection(name, timeout=7, context=ctx)
     try:
         conn.connect()
@@ -168,7 +172,9 @@ def endpoint(port, name=MX):
 
 
 def probe():
-    todo = {rr[0]: (lambda rr=rr: check_dns(rr)) for rr in RECORDS}
+    todo: dict[str, Callable[[], bool | str | None]] = {
+        rr[0]: (lambda rr=rr: check_dns(rr)) for rr in RECORDS
+    }
     todo["Reverse DNS"] = reverse
     todo["SSH"] = ssh_banner
     for name, ports in (
@@ -189,8 +195,15 @@ def probe():
                 if result:
                     ok[k] = result
                     del todo[k]
-            except Exception:
-                pass
+            except (
+                OSError,
+                ValueError,
+                EOFError,
+                subprocess.SubprocessError,
+                imaplib.IMAP4.error,
+                http.client.HTTPException,
+            ):
+                continue
     return {"ok": ok, "failed": sorted(todo)}
 
 
