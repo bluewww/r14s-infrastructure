@@ -322,6 +322,11 @@ def main(args: list[str]) -> int:
             raise ValueError("Production requires the audited baseline")
         if opts.production:
             base, result = production(report)
+            from tools.controller import versions
+
+            installed = versions.find(base)
+            if installed:
+                print("Recorded release" if result else "Production", installed.label())
         before = read_tree(base)
         after = read_tree(target) if target != base else before
         print(f"Git {base[:12]} -> {target[:12]} (committed files only)")

@@ -17,6 +17,21 @@ def main(args: list[str]) -> int:
         return observe.main(args)
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(required=True, dest="action")
+    version = commands.add_parser(
+        "version", help="identify a tagged server configuration", allow_abbrev=False
+    )
+    view = version.add_mutually_exclusive_group()
+    view.add_argument(
+        "--production",
+        action="store_true",
+        help="compare the installed scripts over SSH without sudo",
+    )
+    view.add_argument(
+        "--list", action="store_true", help="show release tags, newest first"
+    )
+    commands.add_parser(
+        "tag", help="tag the checked release locally with today's Swiss date"
+    )
     commands.add_parser("doctor", help="diagnose offline check prerequisites")
     commands.add_parser("status", help="list managed changes between commits")
     commands.add_parser("diff", help="show managed changes between commits")
@@ -48,6 +63,20 @@ def main(args: list[str]) -> int:
                 help="wait for a message from your mail client instead of the local test",
             )
     opts = parser.parse_args(args)
+    if opts.action in ("tag", "version"):
+        from tools.controller import versions
+
+        try:
+            if opts.action == "tag":
+                versions.tag_current()
+                return 0
+            return versions.show(opts.production, opts.list)
+        except (ValueError, RuntimeError) as exc:
+            sys.exit(str(exc))
+        except (OSError, KeyError, subprocess.SubprocessError):
+            sys.exit(
+                "Cannot verify release. Check Git history, tags and command output."
+            )
     if opts.action == "doctor":
         from tools.controller import doctor
 

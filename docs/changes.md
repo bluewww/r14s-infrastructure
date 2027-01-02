@@ -56,6 +56,29 @@ absent. Equivalent firewall rules pass. The check stops on a pending update.
 Run `./infra verify --production` to repeat the local mail test and service
 checks. This command requires a confirmed installation.
 
+## Release tags
+
+Use `./infra version --production` for a quick check. It compares the six
+installed scripts and their checksum manifest with locally available Git
+tags. It stops if a rollback timer is active or no single release matches.
+For a full comparison including deployment receipts and private maps, run
+`./infra status --production` with sudo.
+
+Use `./infra version` to identify the committed configuration on this
+workstation and `./infra version --list` to list releases. Fetch missing tags
+with `git fetch origin --tags`. A change to the workstation tools alone
+keeps the same configuration version.
+
+After verifying a deployment, run `./infra tag` in the clean checkout used
+to deploy it. The command checks the package offline and creates a local
+annotated tag on the installer commit. Its annotation records the configuration
+commit used by the server. A second run returns the existing tag for the
+same files. The date uses Swiss time. The last number starts at 1 each day.
+
+For example, publish `v2027.01.02.1` with `git push origin refs/tags/v2027.01.02.1`.
+Push the release commit too. Keep existing tags in place after a rollback.
+Refresh the encrypted recovery kit after tagging so it contains the tags.
+
 ## Roll back
 
 Failed verification restores the Phase 9E scripts and manifest. If the

@@ -106,6 +106,8 @@ done
         return kit.save_kit(kit.sources())
 
     def test_round_trip(self):
+        tag = "v2027.01.02.1"
+        self.git("tag", "-a", tag, "-m", "Test release")
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         path = self.save()
         self.assertEqual(kit.check_kit(), path)
@@ -138,6 +140,10 @@ done
         )
         self.assertEqual(
             (r.DATA / "restored/docs/recovery.md").read_bytes(), entries["recovery.md"]
+        )
+        self.assertEqual(
+            subprocess.check_output(["git", "-C", r.DATA / "restored", "rev-parse", tag]),
+            kit.git("rev-parse", tag),
         )
         path.write_bytes(data[:-1])
         with self.assertRaises(r.Problem):

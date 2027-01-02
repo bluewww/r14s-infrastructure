@@ -13,6 +13,12 @@ SSH, mail, aliases and filtering in a disposable VM. See [lab setup](lab/README.
 After a commit, run `python3 -IB workstation/recovery.py kit` and
 [store the new encrypted kit](workstation/README.md) off this machine.
 
+## Which release is running?
+
+Run `./infra version --production` on sandkasten. It reads file hashes over
+SSH without sudo. Use `./infra version` for the local checkout or
+`./infra version --list` for [release history](docs/changes.md#release-tags).
+
 ## Review a change
 
 See [where code runs](docs/verification.md#where-code-runs) before moving helpers.
