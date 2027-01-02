@@ -1,24 +1,18 @@
 """Check the maintenance package without running sudo, SSH or systemd."""
 
-import ast
-import base64
 import contextlib
 import io
 import json
 import os
-import runpy
-import shlex
 import subprocess
 import sys
 import tempfile
 import unittest
-import zlib
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.controller import maintenance, observe
-from tools.deployment import rollout
 
 
 class Maintenance(unittest.TestCase):
@@ -40,51 +34,6 @@ class Maintenance(unittest.TestCase):
                 self.assertRaises(ValueError),
             ):
                 maintenance.definition()
-
-    def test_package(self):
-        target = observe.revision("HEAD")
-        data = maintenance.package(target)
-        self.assertEqual(data["host"], "trashbox")
-        drill = runpy.run_path(str(Path(__file__).resolve().parents[1] / "lab/drill"))
-        guest = drill["monitoring_files"](target)["changes.py"]
-        lab = ast.literal_eval(guest.removeprefix("DATA = "))
-        for verify in (False, True):
-            *argv, code = shlex.split(maintenance.build(data, "a" * 32, verify))
-            self.assertEqual(argv, ["sudo", "--", "/usr/bin/python3", "-IBu", "-c"])
-            syntax = ast.parse(code, feature_version=(3, 11))
-            (encoded,) = [
-                n.args[0]
-                for n in ast.walk(syntax)
-                if isinstance(n, ast.Call)
-                and isinstance(n.func, ast.Attribute)
-                and n.func.attr == "b64decode"
-            ]
-            unpacked: maintenance.WirePackage = json.loads(
-                zlib.decompress(
-                    base64.b64decode(ast.literal_eval(encoded), validate=True)
-                )
-            )
-            self.assertEqual(
-                unpacked,
-                {
-                    **data,
-                    "files": {p: list(row) for p, row in data["files"].items()},
-                },
-            )
-            self.assertEqual(lab, {**unpacked, "host": "r14s-lab"})
-            with (
-                patch.object(os, "geteuid", return_value=0),
-                patch("socket.gethostname", return_value="sandkasten"),
-                self.assertRaisesRegex(RuntimeError, "Wrong user or host"),
-            ):
-                rollout.Rollout(unpacked)
-        with patch.object(
-            maintenance,
-            "definition",
-            return_value={**maintenance.definition(), "rollout": "0" * 64},
-        ):
-            with self.assertRaisesRegex(ValueError, "Unreviewed"):
-                maintenance.package(target)
 
     def test_timer_check_requires_positive_ssh_result(self):
         with (

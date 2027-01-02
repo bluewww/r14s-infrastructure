@@ -5,6 +5,7 @@ import contextlib
 import io
 import base64
 import json
+import os
 import runpy
 import shlex
 import subprocess
@@ -17,7 +18,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import catalog
-from tools.controller import deploy, observe, release, upgrade
+from tools.controller import deploy, maintenance, observe, release, upgrade
+from tools.deployment import rollout
 
 TOKEN = "a" * 32
 
@@ -37,11 +39,9 @@ def unpack(command):
     return json.loads(zlib.decompress(base64.b64decode(packed, validate=True)))
 
 
-class Packaging(unittest.TestCase):
-    def setUp(self):
+class ReleaseCheckout(unittest.TestCase):
+    def checkout(self, revision: str) -> None:
         self.project = catalog.ROOT
-        definition = (catalog.ROOT / release.DEFINITION).read_bytes()
-        self.report = release.parse(definition)
         objects = observe.git("rev-parse", "--git-path", "objects").decode().strip()
         objects = (catalog.ROOT / objects).resolve()
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -50,23 +50,7 @@ class Packaging(unittest.TestCase):
         info = root / ".git/objects/info"
         info.mkdir(exist_ok=True)
         (info / "alternates").write_text(f"{objects}\n")
-        for rev in (self.report.audited, self.report.approved, self.report.rollback):
-            try:
-                observe.revision(rev)
-            except subprocess.CalledProcessError:
-                self.fail(f"Missing {rev}. Run packaging checks with full Git history.")
-        observe.git("checkout", "-q", "--detach", self.report.approved)
-        self.definition = root / release.DEFINITION
-        self.definition.parent.mkdir(exist_ok=True)
-        self.definition.write_bytes(definition)
-        self.sources = {
-            name: Path("tools/deployment") / name for name in self.report.helpers
-        }
-        self.sources["transaction.py"] = Path("tools/controller/transaction.py")
-        for path in self.sources.values():
-            (root / path).parent.mkdir(parents=True, exist_ok=True)
-            (root / path).write_bytes((self.project / path).read_bytes())
-        self.commit()
+        observe.git("checkout", "-q", "--detach", revision)
 
     def commit(self):
         observe.git("add", "-A")
@@ -80,6 +64,95 @@ class Packaging(unittest.TestCase):
             "-qm",
             "package",
         )
+
+    def refresh(self):
+        for path, data in catalog.generated().items():
+            path.write_bytes(data)
+        self.commit()
+
+
+class MaintenancePackaging(ReleaseCheckout):
+    def setUp(self):
+        self.checkout(observe.revision("HEAD"))
+        pin = maintenance.definition()
+        observe.git(
+            "restore",
+            "--source",
+            pin["revision"],
+            "--staged",
+            "--worktree",
+            "--",
+            "files",
+            "catalog.json",
+        )
+        if observe.git("status", "--porcelain"):
+            self.commit()
+
+    def test_package(self):
+        data = maintenance.prepare()
+        self.assertEqual(data["host"], "trashbox")
+        drill = runpy.run_path(str(self.project / "lab/drill"))
+        guest = drill["upgrade_files"](data["base"], observe.revision("HEAD"))[
+            "changes.py"
+        ]
+        lab = ast.literal_eval(guest.removeprefix("DATA = "))
+        for verify in (False, True):
+            unpacked: maintenance.WirePackage = unpack(
+                maintenance.build(data, TOKEN, verify)
+            )
+            self.assertEqual(
+                unpacked,
+                {**data, "files": {p: list(row) for p, row in data["files"].items()}},
+            )
+            self.assertEqual(lab, {**unpacked, "host": "r14s-lab"})
+            with (
+                patch.object(os, "geteuid", return_value=0),
+                patch("socket.gethostname", return_value="sandkasten"),
+                self.assertRaisesRegex(RuntimeError, "Wrong user or host"),
+            ):
+                rollout.Rollout(unpacked)
+
+    def test_unreviewed_helper(self):
+        path = catalog.ROOT / "tools/deployment/rollout.py"
+        path.write_bytes(path.read_bytes() + b"\n")
+        self.commit()
+        with self.assertRaisesRegex(ValueError, "Unreviewed"):
+            maintenance.prepare()
+
+    def test_unapproved_script(self):
+        script = catalog.FILES / upgrade.HEALTH[1:]
+        script.write_bytes(script.read_bytes() + b"\n")
+        self.refresh()
+        with self.assertRaisesRegex(ValueError, "Managed files differ"):
+            maintenance.prepare()
+        drill = runpy.run_path(str(self.project / "lab/drill"))
+        with self.assertRaisesRegex(ValueError, "Managed files differ"):
+            drill["upgrade_files"](
+                maintenance.definition()["base"], observe.revision("HEAD")
+            )
+
+
+class Packaging(ReleaseCheckout):
+    def setUp(self):
+        definition = (catalog.ROOT / release.DEFINITION).read_bytes()
+        self.report = release.parse(definition)
+        for rev in (self.report.audited, self.report.approved, self.report.rollback):
+            try:
+                observe.revision(rev)
+            except subprocess.CalledProcessError:
+                self.fail(f"Missing {rev}. Run packaging checks with full Git history.")
+        self.checkout(self.report.approved)
+        self.definition = catalog.ROOT / release.DEFINITION
+        self.definition.parent.mkdir(exist_ok=True)
+        self.definition.write_bytes(definition)
+        self.sources = {
+            name: Path("tools/deployment") / name for name in self.report.helpers
+        }
+        self.sources["transaction.py"] = Path("tools/controller/transaction.py")
+        for path in self.sources.values():
+            (catalog.ROOT / path).parent.mkdir(parents=True, exist_ok=True)
+            (catalog.ROOT / path).write_bytes((self.project / path).read_bytes())
+        self.commit()
 
     def test_unreviewed_sources(self):
         for name in self.report.helpers:
@@ -169,11 +242,6 @@ class Packaging(unittest.TestCase):
         self.refresh()
         with self.assertRaisesRegex(RuntimeError, "reviewed report"):
             deploy.prepare()
-
-    def refresh(self):
-        for path, data in catalog.generated().items():
-            path.write_bytes(data)
-        self.commit()
 
     def approve_head(self):
         data = json.loads(self.definition.read_bytes())
