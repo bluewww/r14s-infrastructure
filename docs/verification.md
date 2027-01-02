@@ -21,7 +21,15 @@ The install uses cached wheels. Recovery uses only `requirements.txt`.
 Run `./infra lint` for Ruff, Python import checks, ty and ShellCheck.
 Both commands show failure details by default. Run `./infra lint --verbose`
 or `./infra check --verbose` to see output from successful steps too.
-Neither command rewrites managed files. Fix all reported diagnostics before committing.
+Neither command rewrites managed files. Fix all new diagnostics before committing.
+
+Ruff and ty check Python under `files/` against the server's Python 3.11.
+The [known findings](../tests/managed-diagnostics.json) apply only to the
+listed script versions, tools, rules, lines and columns. The checker ignores
+the generated manifest digest when it identifies the daily review script.
+Run `./infra lint --verbose` to see the known findings. When a script changes,
+fix its findings and remove its entry. Review the new script in a separate
+release before deployment.
 
 Ansible Core 2.20.12 imports deprecated DSA types from cryptography 51.0.1
 even for local checks. The check runner filters that import warning only.
@@ -66,8 +74,15 @@ commit. Rehearsal sends the reviewed deployment helpers separately.
 The [maintenance definition](../releases/maintenance.json) pins the
 configuration commit and the rollout and backup history helpers. The lab
 and production use the same files, transaction and rollback program with
-different host checks. The production preflight also requires journal
-evidence of successful backups. Before the first scheduled weekly jobs,
+different host checks.
+
+The controller records the mode, original text and replacement text in a tuple.
+A removal has no replacement. Both the VM and production use JSON arrays for
+these changes. The [rollout stub](../tools/deployment/rollout.pyi)
+describes the pinned helper for type checking and stays off the server.
+
+The production preflight also requires journal evidence of successful backups.
+Before the first scheduled weekly jobs,
 it accepts the verified initial backup. A missed due run stops deployment.
 
 The following checks also cover the previous reporting release.
