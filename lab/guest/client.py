@@ -54,24 +54,28 @@ class TestFailure(Exception):
     pass
 
 
-def say(text):
+def say(text: str) -> None:
     print("RESULT " + text, flush=True)
 
 
-def check(ok, desc):
+def check(ok: object, desc: str) -> None:
     if not ok:
         raise TestFailure(desc)
 
 
-def proc(args, **kw):
-    return subprocess.run(args, check=False, capture_output=True, timeout=20, **kw)
+def proc(
+    args: list[str], *, input: bytes | None = None
+) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(
+        args, check=False, capture_output=True, timeout=20, input=input
+    )
 
 
 class Sink(socketserver.StreamRequestHandler):
-    def handle(self):
+    def handle(self) -> None:
         self.connection.settimeout(30)
 
-        def reply(line):
+        def reply(line: bytes) -> None:
             self.connection.sendall(line + b"\r\n")
 
         reply(b"220 mx.receiver.test ESMTP")
@@ -153,7 +157,7 @@ class Listener(socketserver.ThreadingTCPServer):
     daemon_threads = True
 
 
-def access():
+def access() -> None:
     global stage
     stage = "ssh"
     cfg = [
@@ -256,7 +260,7 @@ def access():
     say("Spam and signing ports unreachable from peer.")
 
 
-def imap(port):
+def imap(port: int) -> imaplib.IMAP4:
     if port == 143:
         client = imaplib.IMAP4(host, timeout=10)
         check(
@@ -274,7 +278,7 @@ def imap(port):
     return client
 
 
-def read_existing():
+def read_existing() -> None:
     global stage
     expected = int(Path("inbox-count").read_text())
     for port in (993, 143):
@@ -283,6 +287,8 @@ def read_existing():
             for folder in ("Drafts", "Sent", "Trash", "Junk", "INBOX"):
                 r, rows = c.select(folder, readonly=True)
                 check(r == "OK", "folder " + folder)
+            if rows[0] is None:
+                raise TestFailure("Missing Inbox count")
             n = int(rows[0])
             check(
                 n == expected and n > 0, f"Inbox has {n} messages, expected {expected}"
@@ -298,7 +304,7 @@ def read_existing():
     )
 
 
-def smtp(port):
+def smtp(port: int) -> smtplib.SMTP:
     if port == 465:
         c = smtplib.SMTP_SSL(host, port, local_hostname=source, timeout=18, context=ctx)
     else:
@@ -317,7 +323,7 @@ def smtp(port):
     return c
 
 
-def policy():
+def policy() -> None:
     global stage
     stage = "SMTP 25"
     with smtp(25) as c:
@@ -365,7 +371,7 @@ def policy():
     say("Both submission ports require login. 587 refused unauthorized sender.")
 
 
-def message(label, sender, address, spam=False):
+def message(label: str, sender: str, address: str, spam: bool = False) -> bytes:
     msg = EmailMessage(policy=SMTP)
     msg["From"] = sender
     msg["To"] = address
@@ -384,7 +390,7 @@ def message(label, sender, address, spam=False):
     return msg.as_bytes()
 
 
-def deliver():
+def deliver() -> None:
     global stage
     expected = {}
     sent = {}
@@ -428,7 +434,7 @@ def deliver():
         while time.monotonic() < end:
             for folder in ("INBOX", "Junk"):
                 c.select(folder, readonly=True)
-                res, a = c.uid("search", None, "HEADER", "Subject", token)
+                res, a = c.uid("search", "HEADER", "Subject", token)
                 check(res == "OK", "search")
                 for uid in a[0].split():
                     if (folder, uid) in found:
@@ -447,7 +453,9 @@ def deliver():
                     )
                     if dest == "INBOX":
                         body = msg.get_body()
-                        check(body is not None and subject in body.get_content(), "body")
+                        check(
+                            body is not None and subject in body.get_content(), "body"
+                        )
                     found[folder, uid] = subject
             if len(found) >= len(expected) and len(receipts) >= len(sent):
                 break

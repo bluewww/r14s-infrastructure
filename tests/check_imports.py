@@ -14,6 +14,7 @@ ALLOWED = {
     "tools/recover.py": ("catalog",),
     "tools/controller": ("tools.catalog", "tools.controller"),
     "tools/controller/transaction.py": (),
+    "tools/controller/transaction.pyi": (),
     "tools/deployment": (),
     "tools/deployment/rollout.pyi": ("tools.controller.maintenance.WirePackage",),
     "lab/drill": ("lab.controller", "tools.controller"),

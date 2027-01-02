@@ -24,7 +24,7 @@ class ReportingRelease:
     controller_sha256: str
 
 
-def unique_fields(pairs):
+def unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
     values = dict(pairs)
     if len(values) != len(pairs):
         raise ValueError("Duplicate release field")

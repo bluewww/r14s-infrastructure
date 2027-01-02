@@ -5,9 +5,18 @@ import re
 import stat
 from collections import Counter
 from pathlib import Path
+from typing import TypedDict
 
 
-def inventory(root, *, guest=False):
+class Inventory(TypedDict):
+    mail_files: int
+    mail_bytes: int
+    messages: int
+    inbox: int
+    tree: str
+
+
+def inventory(root: Path, *, guest: bool = False) -> Inventory:
     tree = hashlib.sha256()
     files = total = 0
     messages = Counter()
@@ -40,7 +49,7 @@ def inventory(root, *, guest=False):
     }
 
 
-def compare(expected):
+def compare(expected: Inventory) -> None:
     root = Path("/home/bluew/Mail")
     if not root.is_dir() or root.resolve() != root:
         raise ValueError("Missing mailbox")

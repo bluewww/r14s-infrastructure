@@ -39,7 +39,7 @@ PRIVATE_NAMES = (
 )
 
 
-def require(ok, message):
+def require(ok: object, message: str) -> None:
     if not ok:
         raise ValueError(message)
 
@@ -49,7 +49,7 @@ class Entry:
     mode: Mode
     sha256: str
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         require(self.mode in get_args(Mode), "Invalid catalog mode")
         require(
             isinstance(self.sha256, str) and re.fullmatch(r"[0-9a-f]{64}", self.sha256),

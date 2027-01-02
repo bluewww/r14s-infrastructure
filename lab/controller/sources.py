@@ -9,15 +9,17 @@ import subprocess
 import sys
 import tarfile
 import time
+from collections.abc import Mapping, Sequence
 from itertools import chain
 from pathlib import Path
+from typing import Literal, Protocol, TypedDict, TypeVar
 
 PROJECT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT))
-from lab.compare import inventory
+from lab.compare import Inventory, inventory
 from tools import recover
 
-REPLICA_SHA = "b05229012bb0db2bc19d32a5620e77b6ea8f465128d6e717b9f7213594a6b254"
+REPLICA_SHA = "ce6e8e68995b2af84d9b031718e12526ae16201a3fe30ddfbfc451f50f351f97"
 BOX = recover.BOX
 LE = recover.LE
 LIVE = {
@@ -40,13 +42,50 @@ FULL = [
 MAIL = [BOX, "/var/mail", "/var/lib/dovecot/sieve"]
 
 
-def need(ok, msg):
+class Replica(Protocol):
+    BASE_ENV: dict[str, str]
+    DEST: Path
+    PASSWORD: Path
+    BINARY: Path
+
+
+class Snapshot(TypedDict):
+    id: str
+    tag: str
+    timestamp: float
+    utc: str
+
+
+class Metadata(TypedDict):
+    uid: int
+    gid: int
+    mode: int
+
+
+class File(Metadata):
+    type: Literal["file"]
+    size: int
+
+
+class NonFile(Metadata):
+    type: Literal["dir", "symlink"]
+
+
+Listing = dict[str, File | NonFile]
+Entry = TypeVar("Entry", bound=Mapping[str, object])
+
+
+def need(ok: object, msg: str) -> None:
     if not ok:
         raise RuntimeError(msg)
 
 
-def select_snapshots(rows, last, now):
-    picks = {}
+def select_snapshots(
+    rows: Mapping[str, tuple[str, str, float, str]],
+    last: Mapping[str, float],
+    now: float,
+) -> dict[str, Snapshot]:
+    picks: dict[str, Snapshot] = {}
     for kind, limit in (("full", 30 * 3600), ("mail", 2 * 3600)):
         candidates = [(row[2], sid) for sid, row in rows.items() if row[1] == kind]
         need(candidates, f"No local {kind} snapshot")
@@ -64,7 +103,7 @@ def select_snapshots(rows, last, now):
     return picks
 
 
-def local(replica, *args):
+def local(replica: Replica, *args: str) -> bytes:
     need(args[0] in ("restore", "ls"), "Unexpected Restic operation")
     env = dict(
         replica.BASE_ENV,
@@ -88,7 +127,7 @@ def local(replica, *args):
     return result.stdout
 
 
-def listing(replica, sid):
+def listing(replica: Replica, sid: str) -> Listing:
     entries = {}
     for line in local(replica, "ls", "--json", sid).splitlines():
         entry = json.loads(line)
@@ -98,8 +137,10 @@ def listing(replica, sid):
     return entries
 
 
-def selected(kind, meta, targets):
-    result = {}
+def selected(
+    kind: str, meta: Mapping[str, Entry], targets: Sequence[str]
+) -> dict[str, Entry]:
+    result: dict[str, Entry] = {}
     for name in targets:
         need(name in meta, "Backup source missing")
         for parent in Path(name).parents:
@@ -136,7 +177,14 @@ def selected(kind, meta, targets):
     return result
 
 
-def extract(replica, sid, kind, target, meta, targets):
+def extract(
+    replica: Replica,
+    sid: str,
+    kind: str,
+    target: Path,
+    meta: Listing,
+    targets: Sequence[str],
+) -> Listing:
     chosen = selected(kind, meta, targets)
     target.mkdir(mode=0o700)
     local(
@@ -170,7 +218,7 @@ def extract(replica, sid, kind, target, meta, targets):
     return chosen
 
 
-def package(root: Path):
+def package(root: Path) -> tuple[Path, Inventory, dict[str, Snapshot]]:
     """Caller holds the operation lock and supplies a private tmpfs directory."""
     need(
         recover.digest(PROJECT / "workstation/replica.py") == REPLICA_SHA,

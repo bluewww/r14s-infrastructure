@@ -51,7 +51,7 @@ with path.open("xb") as log:
     )
     assert vm.stdout is not None
 
-    def send(cmd):
+    def send(cmd: str) -> None:
         assert vm.stdin is not None
         vm.stdin.write(cmd.encode() + b"\n")
         vm.stdin.flush()

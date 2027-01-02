@@ -3,8 +3,11 @@
 import contextlib
 import io
 import os
+import secrets
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -54,13 +57,11 @@ class Mail(unittest.TestCase):
             output = io.StringIO()
             with (
                 patch.object(check, "MAIL_LOG", path),
-                patch.object(check.os, "fstat", return_value=os.stat_result(status)),
-                patch.object(check.secrets, "token_hex", return_value="example"),
-                patch.object(check.time, "monotonic", side_effect=[0, 1, 3, 361]),
-                patch.object(check.time, "sleep", side_effect=append) as sleep,
-                patch.object(
-                    check.subprocess, "check_output", return_value=HEADER
-                ) as fetch,
+                patch.object(os, "fstat", return_value=os.stat_result(status)),
+                patch.object(secrets, "token_hex", return_value="example"),
+                patch.object(time, "monotonic", side_effect=[0, 1, 3, 361]),
+                patch.object(time, "sleep", side_effect=append) as sleep,
+                patch.object(subprocess, "check_output", return_value=HEADER) as fetch,
                 contextlib.redirect_stdout(output),
             ):
                 check.verify_client()
@@ -81,7 +82,7 @@ class Mail(unittest.TestCase):
             self.assertNotIn("example.invalid", output.getvalue())
 
     def test_wrong_headers(self):
-        with patch.object(check.subprocess, "check_output") as fetch:
+        with patch.object(subprocess, "check_output") as fetch:
 
             def matched():
                 return check.delivered(

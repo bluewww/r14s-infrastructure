@@ -11,6 +11,15 @@ import ssl
 import subprocess
 import time
 from collections.abc import Callable
+from typing import TypedDict
+
+Record = tuple[str, str, str, str]
+
+
+class Probe(TypedDict):
+    ok: dict[str, bool | str]
+    failed: list[str]
+
 
 MX = "mail.r14s.ch"
 STS = "mta-sts.r14s.ch"
@@ -40,7 +49,7 @@ RECORDS = [
 ]
 
 
-def command(*args):
+def command(*args: str) -> str:
     return subprocess.run(
         args,
         stdin=subprocess.DEVNULL,
@@ -51,7 +60,7 @@ def command(*args):
     ).stdout
 
 
-def valid(rr, lines):
+def valid(rr: Record, lines: list[str]) -> bool:
     label, _, _, expected = rr
     if label == "DKIM":
         return (
@@ -63,7 +72,7 @@ def valid(rr, lines):
     return lines == [expected]
 
 
-def check_dns(rr):
+def check_dns(rr: Record) -> bool:
     label, name, kind, _ = rr
     for ns in ("ns41.infomaniak.com", "ns42.infomaniak.com"):
         answer = command(
@@ -95,7 +104,7 @@ def check_dns(rr):
     return valid(rr, records)
 
 
-def reverse():
+def reverse() -> bool:
     return (
         command(
             "/usr/bin/dig", "-r", "+timeout=3", "+tries=1", "+short", "-x", IP
@@ -104,7 +113,7 @@ def reverse():
     )
 
 
-def ssh_banner():
+def ssh_banner() -> bool:
     with socket.create_connection(("127.0.0.1", 22), timeout=5) as conn:
         return conn.recv(256).startswith(b"SSH-2.0-")
 
@@ -171,7 +180,7 @@ def endpoint(port: int, name: str = MX) -> str | None:
         conn.close()
 
 
-def probe():
+def probe() -> Probe:
     todo: dict[str, Callable[[], bool | str | None]] = {
         rr[0]: (lambda rr=rr: check_dns(rr)) for rr in RECORDS
     }
@@ -184,7 +193,7 @@ def probe():
     ):
         for port in ports:
             todo[name + "/" + str(port)] = lambda p=port, n=name: endpoint(p, n)
-    ok = {}
+    ok: dict[str, bool | str] = {}
     for pause in (0, 5, 20):
         if not todo:
             break

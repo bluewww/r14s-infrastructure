@@ -10,15 +10,15 @@ if socket.gethostname() != "r14s-lab" or Path.cwd() != Path("/run/drill"):
     raise SystemExit("Run inside the offline guest")
 
 
-def say(s):
+def say(s: str) -> None:
     print("RESULT " + s, flush=True)
 
 
-def get(*args):
+def get(*args: str) -> str:
     return subprocess.check_output(args, timeout=15, text=True).strip()
 
 
-def need(ok, why):
+def need(ok: bool, why: str) -> None:
     if not ok:
         say("Check failed " + why)
         sys.exit(1)
@@ -189,7 +189,7 @@ need(logs.count("dkim-signature field added") == 2 * len(senders), "signing coun
 raw = sorted(Path(".").glob("*-out-*.eml"))
 
 
-def verify(data):
+def verify(data: bytes) -> bytes:
     p = subprocess.run(
         [
             "perl",

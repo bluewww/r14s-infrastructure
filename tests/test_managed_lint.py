@@ -13,12 +13,6 @@ class PythonLint(unittest.TestCase):
     def setUp(self) -> None:
         root = self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-        objects = subprocess.check_output(
-            ["git", "rev-parse", "--git-path", "objects"], cwd=ROOT, text=True
-        ).strip()
-        (root / ".git/objects/info/alternates").write_text(
-            f"{(ROOT / objects).resolve()}\n"
-        )
         (root / ".venv").symlink_to(ROOT / ".venv")
         for name in ("infra", "pyproject.toml", ".gitignore"):
             shutil.copy(ROOT / name, root)
@@ -100,21 +94,30 @@ class PythonLint(unittest.TestCase):
 
     def test_existing_signatures(self) -> None:
         script = self.root / "tools/catalog.py"
-        source = script.read_text()
-        script.write_text(
-            source.replace(
-                "def require(ok, message):", "def require(ok, message, reason=None):"
-            )
-        )
-        self.lint(script.name, "require: missing annotation for reason")
-        script.write_text(
-            source.replace("def digest(path: Path) -> str:", "def digest(path):")
-        )
+        script.write_text("def require(ok, message): pass\n")
         self.lint(
             script.name,
-            "digest: missing annotation for path",
-            "digest: missing annotation for return",
+            "require: missing annotation for ok",
+            "require: missing annotation for message",
+            "require: missing annotation for return",
         )
+
+    def test_pinned_helper_signatures(self) -> None:
+        helper = self.root / "tools/deployment/history.py"
+        stub = helper.with_suffix(".pyi")
+        source = helper.read_text()
+        declarations = stub.read_text()
+        self.lint()
+        stub.write_text(declarations.replace("latest(job: str)", "latest(job)"))
+        self.lint(stub.name, "latest: missing annotation for job")
+        stub.write_text(declarations)
+        helper.write_text(source.replace("latest(job):", "latest(job, timeout):"))
+        self.lint(helper.name, "latest", "signature")
+        helper.write_text(source + "\ndef added(): pass\n")
+        self.lint(helper.name, "added")
+        helper.write_text(source)
+        stub.unlink()
+        self.lint(helper.name, "latest: missing annotation for job")
 
     def test_converted_entry_point(self) -> None:
         script = self.root / "lab/base/build"

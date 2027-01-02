@@ -14,8 +14,10 @@ import stat
 import subprocess
 import tempfile
 import time
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TextIO
 
 LAB = Path.home() / ".local/share/r14s-lab"
 LOGS = LAB / "logs"
@@ -23,17 +25,17 @@ BASE = LAB / "checkpoint.qcow2"
 ENV = {"HOME": str(LAB), "PATH": "/usr/bin:/bin", "LC_ALL": "C", "TMPDIR": str(LAB)}
 
 
-def need(ok, msg):
+def need(ok: bool, msg: str) -> None:
     if not ok:
         raise RuntimeError(msg)
 
 
-def digest(p):
+def digest(p: Path) -> str:
     with p.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def image(*args):
+def image(*args: str | Path) -> bytes:
     return subprocess.check_output(
         ["/usr/bin/qemu-img", *args],
         cwd=LAB,
@@ -43,7 +45,7 @@ def image(*args):
     )
 
 
-def checkpoint():
+def checkpoint() -> str:
     record = LAB / "checkpoint.sha256"
     for path in (BASE, record):
         need(
@@ -72,7 +74,7 @@ def checkpoint():
 
 
 @contextmanager
-def guest():
+def guest() -> Generator[Path, None, None]:
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     need(
@@ -105,7 +107,13 @@ def guest():
                 print("Checkpoint checksum unchanged.", flush=True)
 
 
-def run(disk, stage, script, transfer=None, temporary=False):
+def run(
+    disk: Path,
+    stage: str,
+    script: bytes,
+    transfer: Path | None = None,
+    temporary: bool = False,
+) -> None:
     need(disk.parent.parent == LAB and disk.resolve() == disk, "Unexpected disk")
     args = [
         "/usr/bin/qemu-system-x86_64",
@@ -159,7 +167,15 @@ def run(disk, stage, script, transfer=None, temporary=False):
         return console(disk, stage, script, transfer, args, marker, log)
 
 
-def console(disk, stage, script, transfer, args, marker, log):
+def console(
+    disk: Path,
+    stage: str,
+    script: bytes,
+    transfer: Path | None,
+    args: Sequence[str],
+    marker: str,
+    log: TextIO,
+) -> None:
     vm = subprocess.Popen(
         args,
         env=ENV,
@@ -170,7 +186,7 @@ def console(disk, stage, script, transfer, args, marker, log):
     )
     assert vm.stdout is not None
 
-    def send(s):
+    def send(s: str) -> None:
         assert vm.stdin is not None
         vm.stdin.write(s.encode() + b"\n")
         vm.stdin.flush()
@@ -179,7 +195,7 @@ def console(disk, stage, script, transfer, args, marker, log):
     deadline = time.monotonic() + 75
     buf = b""
 
-    def emit(msg):
+    def emit(msg: str) -> None:
         print(msg, flush=True)
         print(msg, file=log, flush=True)
 

@@ -7,7 +7,7 @@ from pathlib import Path
 from textwrap import dedent
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tests.check_annotations import missing
+from tests.check_annotations import missing, signatures
 
 
 class Annotations(unittest.TestCase):
@@ -42,6 +42,27 @@ class Annotations(unittest.TestCase):
                 ("Client.encode", "self"),
             ],
         )
+
+    def test_stub_matches_calling_convention(self) -> None:
+        def method(declaration: str) -> ast.Module:
+            return ast.parse("class Client:\n    " + declaration + ": ...")
+
+        stub = signatures(
+            method("def send(self, msg: str, /, *, retries: int = ...) -> None")
+        )
+        self.assertEqual(
+            stub, signatures(method("def send(self, msg, /, *, retries=2)"))
+        )
+        for declaration in (
+            "def send(self, msg, *, retries=2)",
+            "def send(self, msg, /, retries=2)",
+            "def send(self, msg, /, *, retries)",
+            "def send(self, msg, /, *, count=2)",
+            "async def send(self, msg, /, *, retries=2)",
+            "@staticmethod\n    def send(self, msg, /, *, retries=2)",
+        ):
+            with self.subTest(declaration=declaration):
+                self.assertNotEqual(stub, signatures(method(declaration)))
 
     def test_only_public_callables(self) -> None:
         source = """

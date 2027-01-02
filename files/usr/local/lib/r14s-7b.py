@@ -11,12 +11,13 @@ import subprocess
 import time
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Literal, NotRequired, TypedDict, Unpack
 from xml.etree import ElementTree
 
-unavailable = set()
+unavailable: set[str] = set()
 
 
-def run(tag, *args):
+def run(tag: str, *args: str) -> str:
     try:
         p = subprocess.run(
             args,
@@ -35,7 +36,7 @@ def run(tag, *args):
     return ""
 
 
-def safe_file(path):
+def safe_file(path: Path) -> bool:
     try:
         st = path.lstat()
         return stat.S_ISREG(st.st_mode) and st.st_uid == 0 and not st.st_mode & 0o022
@@ -43,12 +44,15 @@ def safe_file(path):
         return False
 
 
-def firewall():
-    result = {}
+FirewallValue = int | list[str] | list[int] | dict[str, bool]
+
+
+def firewall() -> dict[str, dict[str, FirewallValue]]:
+    result: dict[str, dict[str, FirewallValue]] = {}
     for permanent in (False, True):
         tag = "permanent" if permanent else "runtime"
 
-        def fw(*flags, permanent=permanent, tag=tag):
+        def fw(*flags: str, permanent: bool = permanent, tag: str = tag) -> str:
             return run(
                 tag, "firewall-cmd", *(["--permanent"] if permanent else []), *flags
             )
@@ -74,7 +78,7 @@ def firewall():
             "pcp-pmcd",
             "pcp-pmproxy",
         }
-        info = {
+        info: dict[str, FirewallValue] = {
             "services": sorted(services & known),
             "additional_services": len(services - known),
             "simple_ports": re.findall(
@@ -119,7 +123,7 @@ def firewall():
     return result
 
 
-def ssh():
+def ssh() -> dict[str, str | int]:
     raw = run("sshd", "/usr/sbin/sshd", "-T")
     wanted = "passwordauthentication kbdinteractiveauthentication pubkeyauthentication permitrootlogin allowagentforwarding allowtcpforwarding allowstreamlocalforwarding disableforwarding x11forwarding gatewayports permittunnel permitopen permitlisten maxauthtries"
     allow = {
@@ -133,7 +137,7 @@ def ssh():
         "forced-commands-only",
         "clientspecified",
     }
-    result = {}
+    result: dict[str, str | int] = {}
     for line in raw.splitlines():
         k, _, v = line.partition(" ")
         if k in wanted.split():
@@ -156,7 +160,7 @@ def ssh():
     return result
 
 
-def renewal():
+def renewal() -> bool:
     from configobj import ConfigObj
 
     root = Path("/etc/letsencrypt")
@@ -195,7 +199,7 @@ DOMAIN = "r14s.ch"
 MX = "mail.r14s.ch"
 
 
-def regular(path, owner=0):
+def regular(path: Path, owner: int = 0) -> bool:
     try:
         s = path.lstat()
         return stat.S_ISREG(s.st_mode) and s.st_uid == owner and not s.st_mode & 0o022
@@ -203,7 +207,7 @@ def regular(path, owner=0):
         return False
 
 
-def dkim():
+def dkim() -> dict[str, bool]:
     table = Path("/etc/postfix/dkim/keytable")
     if not regular(table):
         raise ValueError
@@ -263,8 +267,8 @@ def dkim():
 
 ZONE = "/etc/firewalld/zones/public.xml"
 WORKER = "/usr/local/lib/r14s-7b.py"
-MANIFEST_SHA = "61b5924ee620a51e0868d914148fc26b28a5e2245c1529c3e2434ce552d6931b"
-MODES = {}
+MANIFEST_SHA = "c2f5de104200f40451437e963dbc3beeef38710337c4cb4a110e525b4520af20"
+MODES: dict[str, int] = {}
 
 
 def equivalent_zone(raw: bytes) -> bool:
@@ -287,7 +291,7 @@ def equivalent_zone(raw: bytes) -> bool:
     return sorted(names) == PUBLIC_SERVICES
 
 
-def matches(path, pin):
+def matches(path: Path, pin: str) -> bool:
     try:
         if path.resolve() != path or not safe_file(path):
             return False
@@ -310,7 +314,7 @@ def matches(path, pin):
         return False
 
 
-def load_pins():
+def load_pins() -> None:
     if not safe_file(MANIFEST) or MANIFEST.resolve() != MANIFEST:
         raise ValueError("Unsafe manifest")
     st = MANIFEST.stat()
@@ -330,19 +334,46 @@ def load_pins():
     MODES[str(MANIFEST)] = 0o644
 
 
-def baseline():
-    data = {
-        "matches_source": {name: matches(Path(name), pin) for name, pin in PINS.items()}
-    }
-    for job in ("host", "backup"):
+class Timer(TypedDict):
+    active: bool
+    enabled: bool
+    scheduled: bool
+    reload_pending: bool
+    overrides: int
+
+
+class Service(TypedDict):
+    root: bool
+    reload_pending: bool
+    unreviewed_overrides: int
+    fragment_known: bool
+
+
+class Baseline(TypedDict):
+    matches_source: dict[str, bool]
+    host_credential_private: bool
+    backup_credential_private: bool
+    timers: dict[str, Timer]
+    services: dict[str, Service]
+
+
+def baseline() -> Baseline:
+    def private(job: str) -> bool:
         path = Path("/var/lib/r14s-monitor") / (job + ".url")
-        data[job + "_credential_private"] = (
+        return (
             path.resolve() == path
             and safe_file(path)
             and not path.stat().st_mode & 0o077
             and path.stat().st_size > 0
         )
-    units = {}
+
+    data: Baseline = {
+        "matches_source": {name: matches(Path(name), pin) for name, pin in PINS.items()},
+        "host_credential_private": private("host"),
+        "backup_credential_private": private("backup"),
+        "timers": {},
+        "services": {},
+    }
     for name in (
         "r14s-monitor-host",
         "r14s-monitor-backup",
@@ -363,7 +394,7 @@ def baseline():
             "ActiveState,UnitFileState,NeedDaemonReload,DropInPaths,NextElapseUSecRealtime",
         )
         props = dict(line.split("=", 1) for line in row.splitlines() if "=" in line)
-        units[name] = {
+        data["timers"][name] = {
             "active": props.get("ActiveState") == "active",
             "enabled": props.get("UnitFileState") == "enabled",
             "scheduled": props.get("NextElapseUSecRealtime", "")
@@ -371,8 +402,6 @@ def baseline():
             "reload_pending": props.get("NeedDaemonReload") == "yes",
             "overrides": len(props.get("DropInPaths", "").split()),
         }
-    data["timers"] = units
-    extra = {}
     for name in (
         "r14s-monitor-host",
         "r14s-monitor-backup",
@@ -397,7 +426,7 @@ def baseline():
             "User,NeedDaemonReload,DropInPaths,FragmentPath",
         )
         props = dict(line.split("=", 1) for line in row.splitlines() if "=" in line)
-        extra[name] = {
+        data["services"][name] = {
             "root": props.get("User") in ("", "root"),
             "reload_pending": props.get("NeedDaemonReload") == "yes",
             "unreviewed_overrides": sum(
@@ -405,12 +434,11 @@ def baseline():
             ),
             "fragment_known": props.get("FragmentPath") in PINS,
         }
-    data["services"] = extra
     return data
 
 
-def policies():
-    out = {}
+def policies() -> dict[str, str | int | list[int]]:
+    out: dict[str, str | int | list[int]] = {}
     for key, allowed in {
         "ssl": ["yes", "required", "no"],
         "disable_plaintext_auth": ["yes", "no"],
@@ -450,7 +478,7 @@ def policies():
     return out
 
 
-def mail_size():
+def mail_size() -> dict[str, int]:
     # Drop privileges before traversing the mailbox. du only reads metadata.
     u = pwd.getpwnam("bluew")
     path = Path("/home/bluew/Mail")
@@ -546,7 +574,7 @@ EXPECTED = {
     },
     "Renewal hooks": True,
 }
-PINS = {}
+PINS: dict[str, str] = {}
 """Scheduled review. The launcher adds selected read-only audit functions and expected settings."""
 
 import ipaddress
@@ -568,7 +596,44 @@ BOOT = Path("/proc/sys/kernel/random/boot_id")
 JAILS = ("sshd", "postfix", "postfix-sasl", "dovecot")
 
 
-def get(path):
+class StorageDay(TypedDict):
+    day: int
+    free: int
+    inodes: int
+    snapshots: int
+    journal: int
+    logs: int
+    packages: int
+    lists: int
+    mail: int
+    mail_run: NotRequired[list[int]]
+    full_run: NotRequired[list[int]]
+    daily_run: NotRequired[list[int]]
+    weekly_run: NotRequired[list[int]]
+    check_run: NotRequired[list[int]]
+
+
+class State(TypedDict, total=False):
+    stamp: int
+    ok: bool
+    boot: str
+    history: dict[str, int]
+    days: list[StorageDay]
+    config_at: int
+    sample_at: int
+
+
+class Report(TypedDict):
+    stamp: int
+    critical: list[list[str]]
+    review: list[list[str]]
+    storage: NotRequired[dict[str, int]]
+    restore: NotRequired[dict[str, int]]
+    bans_checked: NotRequired[int]
+    boot: NotRequired[str]
+
+
+def get(path: Path) -> State:
     if not path.exists():
         return {}
     if path.resolve() != path or not safe_file(path) or path.stat().st_size > 262144:
@@ -576,7 +641,7 @@ def get(path):
     return json.loads(path.read_bytes())
 
 
-def store(path, data, mode=0o600):
+def store(path: Path, data: Mapping[str, object], mode: int = 0o600) -> None:
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
         tmp = Path(f.name)
         try:
@@ -591,19 +656,26 @@ def store(path, data, mode=0o600):
             tmp.unlink(missing_ok=True)
 
 
-def output(*args, **kw):
+class Credentials(TypedDict, total=False):
+    user: int
+    group: int
+    extra_groups: list[int]
+    env: dict[str, str]
+
+
+def output(*args: str, timeout: int = 25, **kw: Unpack[Credentials]) -> str:
     return subprocess.run(
         args,
         stdin=subprocess.DEVNULL,
         capture_output=True,
         check=True,
         text=True,
-        timeout=kw.pop("timeout", 25),
+        timeout=timeout,
         **kw,
     ).stdout.strip()
 
 
-def restricted():
+def restricted() -> Credentials:
     u = pwd.getpwnam("nobody")
     return dict(
         user=u.pw_uid,
@@ -613,7 +685,7 @@ def restricted():
     )
 
 
-def alias_check():
+def alias_check() -> bool:
     table = Path("/etc/postfix/virtual")
     login = table.with_name("login_maps.pcre")
     if not all(matches(f, PINS[str(f)]) for f in (table, login)):
@@ -624,7 +696,7 @@ def alias_check():
         if len(fields := line.partition("#")[0].split()) == 2 and fields[1] == "bluew"
     }
 
-    def query(addr, db):
+    def query(addr: str, db: str) -> bool:
         p = subprocess.run(
             ["/usr/sbin/postmap", "-q", addr, db],
             stdin=subprocess.DEVNULL,
@@ -647,7 +719,7 @@ def alias_check():
     )
 
 
-def input_hooks(raw):
+def input_hooks(raw: str) -> int:
     # An iptables-nft INPUT hook appears after the first real ban. Ignore only
     # filter tables where INPUT contains exclusively Fail2ban jumps.
     count = raw.count("hook input ")
@@ -666,7 +738,9 @@ def input_hooks(raw):
     return count
 
 
-def ban_rules(rules, ip, jail):
+def ban_rules(
+    rules: str, ip: ipaddress.IPv4Address | ipaddress.IPv6Address, jail: str
+) -> bool:
     # Follow an INPUT jump to the ban rule, including the local logging variant.
     jumps = set(re.findall(r"(?m)^-A INPUT .*?-j (f2b-[\w-]+)(?:\s|$)", rules))
     for line in rules.splitlines():
@@ -705,7 +779,7 @@ def jail_status(jail: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address
     return ips
 
 
-def bans():
+def bans() -> tuple[list[str], int]:
     missing = []
     count = 0
     by_version = {}
@@ -733,7 +807,7 @@ def bans():
     return sorted(set(missing)), count
 
 
-def forecast(history, key):
+def forecast(history: list[StorageDay], key: Literal["free", "inodes"]) -> int | None:
     # Median of slopes spanning at least one week. A one-day spike should not trigger a forecast.
     if len(history) < 14 or history[-1]["day"] - history[0]["day"] < 13:
         return None
@@ -749,27 +823,25 @@ def forecast(history, key):
     return math.ceil(history[-1][key] / rate) if rate > 0 else None
 
 
-def storage(report):
-    fs = os.statvfs("/")
-    row = {
-        "day": datetime.datetime.fromtimestamp(NOW, Z).date().toordinal(),
-        "free": fs.f_bavail * fs.f_frsize // 1048576,
-        "inodes": fs.f_favail,
-    }
-    for name, path in (
-        ("snapshots", "/var/cache/rsnapshot"),
-        ("journal", "/var/log/journal"),
-        ("logs", "/var/log"),
-        ("packages", "/var/cache/apt/archives"),
-        ("lists", "/var/lib/apt/lists"),
-    ):
+def storage(report: Report) -> None:
+    def size(path: str) -> int:
         d = Path(path)
         if not d.is_dir() or d.resolve() != d or d.stat().st_uid != 0:
             raise ValueError
-        row[name] = int(
-            output("/usr/bin/du", "-xsm", "--", path, timeout=90).split()[0]
-        )
-    row["mail"] = mail_size()["mail"]
+        return int(output("/usr/bin/du", "-xsm", "--", path, timeout=90).split()[0])
+
+    fs = os.statvfs("/")
+    row: StorageDay = {
+        "day": datetime.datetime.fromtimestamp(NOW, Z).date().toordinal(),
+        "free": fs.f_bavail * fs.f_frsize // 1048576,
+        "inodes": fs.f_favail,
+        "snapshots": size("/var/cache/rsnapshot"),
+        "journal": size("/var/log/journal"),
+        "logs": size("/var/log"),
+        "packages": size("/var/cache/apt/archives"),
+        "lists": size("/var/lib/apt/lists"),
+        "mail": mail_size()["mail"],
+    }
     metrics = get(Path("/var/lib/r14s-health/metrics.json"))
     if 0 <= NOW - metrics.get("stamp", 0) <= 30 * 3600:
         for job in ("mail", "full", "daily", "weekly", "check"):
@@ -782,7 +854,11 @@ def storage(report):
     ] + [row]
     store(path, {"days": history})
     for job in ("mail", "full", "daily", "weekly", "check"):
-        samples = dict(r[job + "_run"] for r in history if job + "_run" in r)
+        samples = {}
+        for r in history:
+            if job + "_run" in r:
+                start, duration = r[job + "_run"]
+                samples[start] = duration
         times = [s for s in samples.values() if s > 0]
         if len(times) >= 8 and times[-1] > max(60, 3 * statistics.median(times[:-1])):
             report["review"].append(
@@ -815,7 +891,7 @@ def storage(report):
                 )
 
 
-def certificate_checks(report):
+def certificate_checks(report: Report) -> None:
     probe = json.loads(
         output(
             "/usr/bin/python3",
@@ -855,7 +931,7 @@ def certificate_checks(report):
                 )
 
 
-def drift(report):
+def drift(report: Report) -> None:
     checked = baseline()
     changed = [path for path, ok in checked["matches_source"].items() if not ok]
     if changed:
@@ -982,7 +1058,7 @@ CHECK_ERRORS = (
 )
 
 
-def review(report):
+def review(report: Report) -> None:
     for label, fn in (
         ("Configuration", drift),
         ("Storage", storage),
@@ -1017,7 +1093,7 @@ def review(report):
     report["boot"] = BOOT.read_text().strip()
 
 
-def recovery(report):
+def recovery(report: Report) -> Literal[False] | None:
     previous = get(REPODIR / "last.json")
     verify = runpy.run_path(str(LIB / "r14s-7b-repository.py"))
     try:
@@ -1033,7 +1109,7 @@ def recovery(report):
     report["restore"] = result
 
 
-def due(kind, previous, now):
+def due(kind: str, previous: State, now: int) -> bool:
     # The hourly timer also retries failures. Healthy reviews run once daily or on boot.
     if not previous.get("ok") or previous["stamp"] > now:
         return True
@@ -1050,7 +1126,7 @@ def due(kind, previous, now):
     return previous["stamp"] < target or previous["stamp"] <= Path(__file__).stat().st_mtime
 
 
-def main(kind):
+def main(kind: str) -> None:
     if (
         os.geteuid() != 0
         or socket.gethostname() != "trashbox"
@@ -1067,7 +1143,7 @@ def main(kind):
     os.umask(0o077)
     if not due(kind, get(folder / "status.json"), NOW):
         return
-    report = {"stamp": NOW, "critical": [], "review": []}
+    report: Report = {"stamp": NOW, "critical": [], "review": []}
     try:
         load_pins()
         if kind == "daily":

@@ -8,6 +8,7 @@ import re
 import shlex
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -17,7 +18,7 @@ from tools.controller import release
 ZONE = "/etc/firewalld/zones/public.xml"
 
 
-def git(*args):
+def git(*args: str) -> bytes:
     return subprocess.check_output(
         ["git", "--no-replace-objects", *args],
         cwd=catalog.ROOT,
@@ -27,7 +28,7 @@ def git(*args):
     )
 
 
-def revision(ref):
+def revision(ref: str) -> str:
     return (
         git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
         .decode()
@@ -62,7 +63,7 @@ def read_tree(rev: str) -> catalog.Catalog:
     return entries
 
 
-def services(raw):
+def services(raw: bytes | str) -> list[str] | None:
     root = ElementTree.fromstring(raw)
     if root.tag != "zone" or root.attrib or (root.text or "").strip():
         return None
@@ -82,7 +83,9 @@ def services(raw):
     return sorted(names)
 
 
-def probe(entries, zone, expected):
+def probe(
+    entries: Mapping[str, dict[str, str] | None], zone: str, expected: list[str] | None
+) -> str:
     import os
     import stat
 
@@ -118,7 +121,9 @@ def probe(entries, zone, expected):
     return result
 
 
-def committed(changes, revision):
+def committed(
+    changes: dict[str, dict[str, str]], revision: str
+) -> dict[str, dict[str, str]]:
     import json
     import os
     import stat
@@ -141,7 +146,9 @@ def committed(changes, revision):
     return changes
 
 
-def maintenance_state(revision, changes, previous):
+def maintenance_state(
+    revision: str, changes: dict[str, dict[str, str] | None], previous: bool
+) -> dict[str, dict[str, str] | None]:
     import os
     import stat
 
@@ -166,7 +173,7 @@ def maintenance_state(revision, changes, previous):
 
 def probe_source(
     revision: str, *, approved: str | None = None, candidate: str | None = None
-):
+) -> tuple[list[str], str]:
     hostname = "trashbox" if approved else "r14s-lab"
     entries = read_tree(revision)
     entries.update(
@@ -193,10 +200,13 @@ def probe_source(
             )
             delta = {**replacements, **dict.fromkeys(current.keys() - latest.keys())}
             update += inspect.getsource(maintenance_state) + (
-                f"entries.update(maintenance_state({candidate!r},{delta!r},previous))\n"
+                f"entries.update(maintenance_state({candidate!r},{delta!r},bool(previous)))\n"
             )
     code = (
-        "import hashlib,socket,sys\nfrom pathlib import Path\nfrom xml.etree import ElementTree\n"
+        "import hashlib,socket,sys\n"
+        "from collections.abc import Mapping\n"
+        "from pathlib import Path\n"
+        "from xml.etree import ElementTree\n"
         f"if socket.gethostname() != {hostname!r}: sys.exit(1)\n"
         + inspect.getsource(services)
         + inspect.getsource(probe)
@@ -207,7 +217,7 @@ def probe_source(
     return list(entries), code
 
 
-def production(report: release.ReportingRelease):
+def production(report: release.ReportingRelease) -> tuple[str, int]:
     if not sys.stdin.isatty():
         raise ValueError("Use an interactive terminal for sudo")
     from tools.controller import maintenance
@@ -269,7 +279,7 @@ def production(report: release.ReportingRelease):
     return base, int(bool(drift))
 
 
-def main(args):
+def main(args: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="infra", description=__doc__, allow_abbrev=False
     )

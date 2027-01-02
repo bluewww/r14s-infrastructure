@@ -1,40 +1,46 @@
-"""Require annotations for public parameters and returns added since the migration."""
+"""Require typed public signatures, including stubs for release-pinned helpers."""
 
 import ast
-import os
-import subprocess
 import sys
 from collections import Counter
 from collections.abc import Iterator
+from copy import deepcopy
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tests import python_sources
 
-BASE = "94748bde4f8f8767f5c0be46f730ac88a0e9eca8"
+Function = ast.FunctionDef | ast.AsyncFunctionDef
 
 
-def missing(tree: ast.AST, owner: str = "") -> Iterator[tuple[int, str, str]]:
+def public(tree: ast.AST, owner: str = "") -> Iterator[tuple[str, Function]]:
     for node in ast.iter_child_nodes(tree):
         if isinstance(node, ast.ClassDef):
             if not node.name.startswith("_"):
-                yield from missing(node, owner + node.name + ".")
-            continue
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            yield from missing(node, owner)
-            continue
-        if node.name.startswith("_") and not (
-            owner and node.name.startswith("__") and node.name.endswith("__")
-        ):
-            continue
-        name = owner + node.name
+                yield from public(node, owner + node.name + ".")
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if not node.name.startswith("_") or (
+                owner and node.name.startswith("__") and node.name.endswith("__")
+            ):
+                yield owner + node.name, node
+        else:
+            yield from public(node, owner)
+
+
+def missing(tree: ast.AST) -> Iterator[tuple[int, str, str]]:
+    for name, node in public(tree):
         args = node.args
         positional = args.posonlyargs + args.args
         static = any(
             isinstance(d, ast.Name) and d.id == "staticmethod"
             for d in node.decorator_list
         )
-        if owner and not static and positional and positional[0].arg in {"self", "cls"}:
+        if (
+            "." in name
+            and not static
+            and positional
+            and positional[0].arg in {"self", "cls"}
+        ):
             positional = positional[1:]
         for arg in positional + args.kwonlyargs:
             if arg.annotation is None:
@@ -46,41 +52,51 @@ def missing(tree: ast.AST, owner: str = "") -> Iterator[tuple[int, str, str]]:
             yield node.lineno, name, "return"
 
 
-def git(*args: str) -> bytes:
-    return subprocess.check_output(
-        ["git", "--no-replace-objects", *args],
-        env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""},
-    )
+def signatures(tree: ast.AST) -> Counter[str]:
+    result: Counter[str] = Counter()
+    for name, node in public(tree):
+        args = deepcopy(node.args)
+        for arg in ast.walk(args):
+            if isinstance(arg, ast.arg):
+                arg.annotation = None
+        args.defaults = [ast.Constant(Ellipsis) for _ in args.defaults]
+        args.kw_defaults = [
+            ast.Constant(Ellipsis) if default is not None else None
+            for default in args.kw_defaults
+        ]
+        decorators = "".join(f"@{ast.unparse(d)} " for d in node.decorator_list)
+        prefix = "async " if isinstance(node, ast.AsyncFunctionDef) else ""
+        result[f"{decorators}{prefix}{name}({ast.unparse(args)})"] += 1
+    return result
+
+
+def parse(path: Path) -> ast.Module:
+    return ast.parse(path.read_bytes(), filename=str(path))
 
 
 def main(paths: list[Path]) -> int:
-    try:
-        tracked = set(git("ls-tree", "-rz", "--name-only", BASE).split(b"\0"))
-    except subprocess.CalledProcessError:
-        sys.exit(f"Missing annotation history. Use a full checkout containing {BASE}.")
+    sources = set(paths)
     failed = False
     for path in paths:
         if path.parent == Path("tests") and path.match("test_*.py"):
             continue
-        gaps = list(missing(ast.parse(path.read_bytes(), filename=str(path))))
-        if not gaps:
-            continue
-        old: Counter[tuple[str, str]] = Counter()
-        if os.fsencode(path) in tracked:
-            original = git("cat-file", "blob", f"{BASE}:{path}")
-            if python_sources.is_python(path, original[:512]):
-                old.update(
-                    (name, slot) for _, name, slot in missing(ast.parse(original))
-                )
-        for line, name, slot in gaps:
-            if old[name, slot]:
-                old[name, slot] -= 1
-            else:
+        tree = parse(path)
+        stub = path.with_suffix(".pyi")
+        if path.suffix == ".py" and stub in sources:
+            actual = signatures(tree)
+            declared = signatures(parse(stub))
+            for signature in (actual - declared) + (declared - actual):
                 print(
-                    f"{path}:{line}: {name}: missing annotation for {slot}",
+                    f"{path}: signature differs from {stub}: {signature}",
                     file=sys.stderr,
                 )
                 failed = True
+            continue
+        for line, name, slot in missing(tree):
+            print(
+                f"{path}:{line}: {name}: missing annotation for {slot}", file=sys.stderr
+            )
+            failed = True
     return int(failed)
 
 

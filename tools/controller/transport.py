@@ -75,17 +75,17 @@ with socket.socket(socket.AF_UNIX) as conn:
 """
 
 
-def require(ok, message):
+def require(ok: object, message: str) -> None:
     if not ok:
         raise RuntimeError(message)
 
 
-def session(source, *args):
+def session(source: str, *args: str) -> list[str]:
     command = shlex.join(["/usr/bin/python3", "-IBu", "-c", source, *args])
     return [*SSH, "-T", USER, command]
 
 
-def smtp(port, senders):
+def smtp(port: int, senders: set[str]) -> None:
     ctx = ssl.create_default_context()
     if port == 465:
         client = smtplib.SMTP_SSL(
@@ -141,7 +141,7 @@ def smtp(port, senders):
         require(client.rset()[0] == 250, "SMTP reset failed")
 
 
-def imap(port):
+def imap(port: int) -> None:
     ctx = ssl.create_default_context()
     if port == 993:
         client = imaplib.IMAP4_SSL(HOST, port, ssl_context=ctx, timeout=6)
@@ -157,7 +157,7 @@ def imap(port):
         require(client.capability()[0] == "OK", "IMAP capabilities")
 
 
-def web():
+def web() -> None:
     for host, port, header, status in (
         ("r14s.ch", 443, "r14s.ch", 200),
         (HOST, 443, HOST, 404),
@@ -196,7 +196,7 @@ def web():
             connection.close()
 
 
-def preflight():
+def preflight() -> None:
     result = subprocess.run(
         session(DISCOVER), stdin=subprocess.DEVNULL, capture_output=True, timeout=25
     )
@@ -228,7 +228,7 @@ def preflight():
     )
 
 
-def checkpoint(token):
+def checkpoint(token: str) -> None:
     code = ("final-" + token + "\n").encode()
     with subprocess.Popen(
         session(CONFIRM, token), stdin=subprocess.PIPE, stdout=subprocess.PIPE
@@ -253,7 +253,7 @@ def checkpoint(token):
                     peer.kill()
 
 
-def launch(command: str, token: str, undo: bool):
+def launch(command: str, token: str, undo: bool) -> None:
     require(sys.stdin.isatty() and os.getuid() != 0, "Run as bluew in a terminal")
     require(re.fullmatch("[0-9a-f]{32}", token), "Invalid checkpoint token")
     args = [*SSH, "-tt", USER, command]

@@ -1,5 +1,7 @@
 """Exercise one update path per temporary boot of the restored VM."""
 
+from __future__ import annotations
+
 import io
 import os
 import re
@@ -7,8 +9,10 @@ import runpy
 import subprocess
 import sys
 import time
+from collections.abc import Collection, Mapping
 from contextlib import redirect_stdout
 from pathlib import Path
+from typing import Never
 
 HERE = Path("/run/drill")
 sys.path.insert(0, str(HERE))
@@ -18,11 +22,11 @@ import localmail
 from candidate import FILES, PATHS
 
 
-def say(message):
+def say(message: str) -> None:
     print("RESULT " + message, flush=True)
 
 
-def installed(expected):
+def installed(expected: Mapping[str, bytes]) -> None:
     tx.need(tx.current() == expected, "Installed bytes differ")
     worker = runpy.run_path("/usr/local/lib/r14s-7b.py")
     worker["load_pins"]()
@@ -40,11 +44,11 @@ def installed(expected):
     )
 
 
-def delivery():
+def delivery() -> None:
     subprocess.run([sys.executable, "-IB", "checks.py"], timeout=330, check=True)
 
 
-def candidate():
+def candidate() -> None:
     tx.need(tx.armed(), "Rollback was not armed")
     installed(FILES)
     parser = runpy.run_path("/usr/local/lib/r14s-health.py")["events"]
@@ -54,7 +58,7 @@ def candidate():
     )
 
 
-def wait_for_disconnect():
+def wait_for_disconnect() -> Never:
     candidate()
     (HERE / "waiting").touch()
     if not os.read(0, 1):
@@ -62,7 +66,7 @@ def wait_for_disconnect():
     raise RuntimeError("Unexpected client input")
 
 
-def ssh(command):
+def ssh(command: str) -> list[str]:
     return [
         "ip",
         "netns",
@@ -85,7 +89,7 @@ def ssh(command):
     ]
 
 
-def observe(changed):
+def observe(changed: Collection[str]) -> None:
     raw = subprocess.check_output(
         ssh("probe.py"), input=(HERE / "password").read_bytes(), timeout=20
     )
@@ -94,7 +98,7 @@ def observe(changed):
     say(f"SSH audit checked {len(PATHS)} paths. Expected differences {len(changed)}.")
 
 
-def disconnect(before):
+def disconnect(before: Mapping[str, bytes]) -> None:
     command = ssh("rehearse.py child")
     ready = HERE / "waiting"
     with subprocess.Popen(command, stdin=subprocess.PIPE) as client:
@@ -124,9 +128,9 @@ def disconnect(before):
     say("Dropped the SSH connection. Independent systemd timer restored the originals.")
 
 
-def check_client():
+def check_client() -> None:
     class Client(io.StringIO):
-        def write(self, text):
+        def write(self, text: str, /) -> int:
             subject = re.search(r"^Subject  (r14s-9c-[0-9a-f]{16})$", text, re.M)
             if subject:
                 subprocess.run(
@@ -152,8 +156,8 @@ def check_client():
     say("Client test verified a fresh IMAP login and authenticated alias delivery.")
 
 
-def check_delivery_cleanup(data):
-    def inbox():
+def check_delivery_cleanup(data: live.MailData) -> None:
+    def inbox() -> set[bytes]:
         return set(localmail.doveadm("search", "mailbox", "INBOX", "all").splitlines())
 
     original = inbox()
@@ -163,18 +167,18 @@ def check_delivery_cleanup(data):
     say("Automatic test passed. All previous Inbox UIDs preserved.")
 
 
-def run(case):
+def run(case: str) -> None:
     tx.guard()
     before = {p: Path("/opt/rebuild/files" + p).read_bytes() for p in tx.FILES}
     tx.need(before != FILES, "A real file change is required")
-    data = dict(
+    data: live.RollbackData = dict(
         engine=(HERE / "transaction.py").read_text(),
         revision="lab",
         mail=(HERE / "localmail.py").read_text(),
         client_test=False,
     )
 
-    def recovery(pending):
+    def recovery(pending: bool) -> None:
         live.verify_rollback(tx, data, before, FILES, pending=pending)
         say(
             "Rollback files and boot unit verified. Timer "
@@ -184,7 +188,7 @@ def run(case):
     if case.startswith("arm-"):
         installed(before)
 
-        def poweroff():
+        def poweroff() -> None:
             candidate()
             recovery(True)
             tx.write(tx.ROOT / "previous-boot", tx.BOOT_ID.read_bytes(), 0o600)
@@ -222,7 +226,7 @@ def run(case):
         raise RuntimeError("Expected interruption")
     if case == "deploy":
 
-        def verify():
+        def verify() -> None:
             candidate()
             observe(FILES)
             recovery(True)
@@ -235,7 +239,7 @@ def run(case):
         recovery(False)
         stamps = [Path(p).stat().st_ino for p in tx.FILES]
 
-        def unexpected_probe():
+        def unexpected_probe() -> Never:
             raise RuntimeError("Retry requested another test message")
 
         tx.need(not tx.deploy(before, FILES, unexpected_probe), "Retry repeated update")
@@ -252,7 +256,7 @@ def run(case):
             say("Manual rollback restored the originals. Second rollback did nothing.")
         elif case == "failure":
 
-            def reject():
+            def reject() -> None:
                 candidate()
                 recovery(True)
                 wrong = {**before, tx.FILES[0]: b"wrong original"}

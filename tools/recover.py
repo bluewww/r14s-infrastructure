@@ -12,6 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -39,13 +40,13 @@ SITES = ("default", "mail", "r14s")
 ROOT = Path("/")
 
 
-def command(*args):
+def command(*args: str | Path) -> bytes:
     return subprocess.run(
         args, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=30
     ).stdout
 
 
-def guard():
+def guard() -> None:
     require(os.geteuid() == 0, "Requires the offline guest console as root")
     hostname = socket.gethostname()
     require(hostname in TARGETS, "Wrong host")
@@ -95,7 +96,7 @@ def guard():
     reviewed()
 
 
-def path_at(root, name):
+def path_at(root: Path, name: str) -> Path:
     require(
         name.startswith("/")
         and str(Path(name)) == name
@@ -119,13 +120,20 @@ class Entry:
 
 
 class Plan:
-    def __init__(self, lab=False):
+    def __init__(self, lab: bool = False) -> None:
         self.lab = lab
-        self.entries = {}
+        self.entries: dict[str, Entry] = {}
 
     def add(
-        self, name, source, mode, owner="root", group="root", pin=None, dated=False
-    ):
+        self,
+        name: str,
+        source: Path | None,
+        mode: int,
+        owner: str = "root",
+        group: str = "root",
+        pin: str | None = None,
+        dated: bool = False,
+    ) -> None:
         require(name not in self.entries, "Duplicate target")
         uid = pwd.getpwnam(owner).pw_uid if self.lab else os.getuid()
         gid = grp.getgrnam(group).gr_gid if self.lab else os.getgid()
@@ -142,11 +150,11 @@ class Plan:
                 mtime = source.stat().st_mtime_ns
         self.entries[name] = Entry(source, mode, uid, gid, sha, mtime)
 
-    def public(self):
+    def public(self) -> None:
         for name, meta in reviewed()[0].items():
             self.add(name, FILES / name[1:], int(meta.mode, 8), pin=meta.sha256)
 
-    def tree(self, source, name, mailbox=False):
+    def tree(self, source: Path, name: str, mailbox: bool = False) -> None:
         base = path_at(source, name)
         require(base.is_dir(), "Missing snapshot directory")
         owner = "bluew" if mailbox else "root"
@@ -165,7 +173,7 @@ class Plan:
                     dated=mailbox,
                 )
 
-    def snapshots(self, full, mail, pins):
+    def snapshots(self, full: Path, mail: Path, pins: Mapping[str, str]) -> None:
         require(full != mail, "Use separate extracts")
         for name, pin in pins.items():
             origin = mail if name.startswith("/var/lib/dovecot/") else full
@@ -265,7 +273,7 @@ class Plan:
             "Unexpected delivery filter",
         )
 
-    def pending(self, root):
+    def pending(self, root: Path) -> list[tuple[Path, Entry]]:
         require(not self.lab or root == ROOT, "Wrong lab target")
         require(
             self.lab or (root != ROOT and os.geteuid() != 0),
@@ -306,7 +314,7 @@ class Plan:
             )
         return changes
 
-    def apply(self, root):
+    def apply(self, root: Path) -> int:
         changes = self.pending(root)
         for dst, entry in changes:
             dst.parent.mkdir(parents=True, exist_ok=True, mode=0o755)
@@ -335,7 +343,7 @@ class Plan:
         return len(changes)
 
 
-def site_links(verify=False):
+def site_links(verify: bool = False) -> int:
     changed = 0
     base = path_at(ROOT, "/etc/nginx/sites-enabled")
     require(
@@ -353,7 +361,7 @@ def site_links(verify=False):
     return changed
 
 
-def maps():
+def maps() -> int:
     count = 0
     for name, args in (
         ("/etc/aliases", ["newaliases"]),
@@ -366,7 +374,7 @@ def maps():
     return count + compile_sieve(0, grp.getgrnam("bluew").gr_gid)
 
 
-def compile_sieve(uid, gid):
+def compile_sieve(uid: int, gid: int) -> bool:
     source = path_at(ROOT, SIEVE)
     binary = path_at(ROOT, BINARY)
     changed = (
@@ -383,7 +391,7 @@ def compile_sieve(uid, gid):
     return changed
 
 
-def verify_guest():
+def verify_guest() -> None:
     binary = path_at(ROOT, BINARY)
     st = binary.stat()
     require(
@@ -456,7 +464,7 @@ def verify_guest():
         )
 
 
-def main(action):
+def main(action: str) -> None:
     os.umask(0o022)
     os.environ["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
     if action == "preview":

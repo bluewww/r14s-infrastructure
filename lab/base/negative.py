@@ -18,7 +18,7 @@ task = yaml.safe_load(Path("/opt/rebuild/tasks/masks.yml").read_bytes())[0]
 args = task["ansible.builtin.command"]["argv"]
 
 
-def test():
+def test() -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         args,
         check=False,

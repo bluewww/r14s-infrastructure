@@ -25,12 +25,12 @@ command = rollout.command
 system = rollout.system
 
 
-def say(message):
+def say(message: str) -> None:
     print("RESULT " + message, flush=True)
 
 
-def disk_alerts():
-    def inbox(level):
+def disk_alerts() -> None:
+    def inbox(level: str) -> set[str]:
         return set(
             command(
                 "doveadm",
@@ -70,11 +70,11 @@ def disk_alerts():
     )
 
 
-def delivery():
+def delivery() -> None:
     subprocess.run([sys.executable, "-IB", "checks.py"], timeout=330, check=True)
 
 
-def run(case):
+def run(case: str) -> None:
     if case in ("pending-boot", "committed-boot"):
         tx.need(
             (tx.ROOT / "previous-boot").read_bytes() != tx.BOOT_ID.read_bytes(),
@@ -97,7 +97,7 @@ def run(case):
     system("enable", "--now", rollout.DISK)
     engine.validate(False)
 
-    def verify():
+    def verify() -> None:
         engine.validate(True)
         if case.startswith("arm-"):
             tx.write(tx.ROOT / "previous-boot", tx.BOOT_ID.read_bytes(), 0o600)

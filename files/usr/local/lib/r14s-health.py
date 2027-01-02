@@ -12,8 +12,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
-from typing import TypeGuard, TypedDict
+from typing import TypeGuard, TypedDict, Unpack
 from zoneinfo import ZoneInfo
 
 STATE = Path("/var/lib/r14s-health")
@@ -28,7 +29,7 @@ ZURICH = ZoneInfo("Europe/Zurich")
 Metrics = dict[str, int | list[str]]
 
 
-def monday(now):
+def monday(now: int) -> int:
     local = dt.datetime.fromtimestamp(now, ZURICH)
     start = (local - dt.timedelta(days=local.weekday())).replace(
         hour=8, minute=0, second=0, microsecond=0
@@ -38,7 +39,7 @@ def monday(now):
     return int(start.timestamp())
 
 
-def events(text):
+def events(text: str) -> Iterator[str]:
     # Return fixed categories only. No IPs, user names, queue IDs or recipient information.
     m = re.search(
         r"\s(postfix/(?:submission/smtpd|smtps/smtpd|smtpd|local|smtp|pipe|bounce|master|qmgr|cleanup|lmtp)|opendkim|dovecot|spamd|sshd)(?:\[\d+\])?: (.*)",
@@ -143,7 +144,7 @@ def events(text):
             yield "ssh_key_logins"
 
 
-def logs():
+def logs() -> dict[str, int]:
     # Runs without root, with the log-reader group only. Correlation stays in memory.
     if os.geteuid() == 0:
         raise PermissionError
@@ -228,7 +229,23 @@ def logs():
     return dict(count)
 
 
-def command(*args, timeout=30, codes=(0,), diagnostics=False, **kw):
+class Credentials(TypedDict, total=False):
+    user: str
+    group: str
+    extra_groups: list[str]
+
+
+class RunOptions(Credentials, total=False):
+    timeout: int
+
+
+def command(
+    *args: str,
+    timeout: int = 30,
+    codes: tuple[int, ...] = (0,),
+    diagnostics: bool = False,
+    **kw: Unpack[Credentials],
+) -> tuple[str, int]:
     p = subprocess.run(
         args,
         stdin=subprocess.DEVNULL,
@@ -244,7 +261,7 @@ def command(*args, timeout=30, codes=(0,), diagnostics=False, **kw):
     return (p.stderr if diagnostics else p.stdout).strip(), p.returncode
 
 
-def run(*args, **kw):
+def run(*args: str, **kw: Unpack[RunOptions]) -> str:
     return command(*args, **kw)[0]
 
 
@@ -272,7 +289,7 @@ def mail_logs() -> Metrics:
     return result
 
 
-def names(entries, *, units=False):
+def names(entries: Iterable[str], *, units: bool = False) -> list[str]:
     # Never include paths, unit instance identifiers, or arbitrary diagnostic text.
     result = set()
     for entry in entries:
@@ -351,7 +368,7 @@ def inventory() -> tuple[dict[str, str], dict[str, str]]:
     return kernels, others
 
 
-def fingerprint(packages, kernel):
+def fingerprint(packages: dict[str, str], kernel: bool) -> str:
     h = hashlib.sha256(json.dumps(packages, sort_keys=True).encode())
     if kernel:
         for package in sorted(packages):
@@ -415,7 +432,7 @@ def valid(result: object, packages: dict[str, str]) -> TypeGuard[PackageScan]:
     )
 
 
-def read_result(folder):
+def read_result(folder: Path) -> object:
     # Only read a bounded regular file. The dedicated user cannot supply a path.
     directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
@@ -436,7 +453,7 @@ def read_result(folder):
         os.close(directory)
 
 
-def kernel_job():
+def kernel_job() -> None:
     # This process has a temporary UID, a read-only system and no capabilities.
     status = Path("/proc/self/status").read_text()
     if (
@@ -485,7 +502,7 @@ def kernel_job():
             Path(f.name).unlink(missing_ok=True)
 
 
-def completed(result):
+def completed(result: Mapping[str, object]) -> bool:
     props = dict(
         row.split("=", 1)
         for row in run(
@@ -499,10 +516,10 @@ def completed(result):
     return (
         props.get("Result") == "success"
         and props.get("ExecMainStatus") == "0"
-        and type(result.get("monotonic")) is int
+        and type(stamp := result.get("monotonic")) is int
         and 0
         < int(props.get("ExecMainStartTimestampMonotonic", 0))
-        <= result["monotonic"]
+        <= stamp
         <= int(props.get("ExecMainExitTimestampMonotonic", 0))
     )
 
@@ -675,7 +692,7 @@ def history() -> Metrics:
     return data
 
 
-def write_json(path, data, mode):
+def write_json(path: Path, data: object, mode: int) -> None:
     with tempfile.NamedTemporaryFile(dir=STATE, delete=False) as f:
         try:
             f.write(json.dumps(data, sort_keys=True).encode())

@@ -29,17 +29,16 @@ untracked files that Git does not ignore. It skips symlinks. Ruff and ty check
 command a Python shebang on its first line, such as `#!/usr/bin/python3 -IB`.
 The inventory reads that line without running the command.
 
-Annotate all parameters and return values of new public functions and methods,
+Annotate all parameters and return values of public functions and methods,
 including constructors, async functions and variadic parameters. Use `-> None`
 for functions with no result. The [annotation check](../tests/check_annotations.py)
 skips implicit `self` and `cls`, private helpers, nested functions and
 `tests/test_*.py`. Special methods on public classes count as public.
 
-Keep commit `94748bd` in the local Git history. The check compares each missing
-annotation with the same file, qualified name and parameter or return value at
-that commit. Adding a parameter requires a type even on an older function.
-Committing an untyped interface does not exempt it. The check never fetches
-history.
+Use inline annotations for new code. The release definitions pin the exact
+bytes of several deployment helpers. Their public interfaces live in adjacent
+`.pyi` files. Lint checks that the stubs match the implementation’s public
+signatures and have complete annotations. This check needs no Git history.
 
 Ruff targets Python 3.11. ty checks managed scripts in `files/` against
 Python 3.11 and the remaining sources against Python 3.13.

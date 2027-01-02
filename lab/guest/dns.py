@@ -10,19 +10,22 @@ if socket.gethostname() != "r14s-lab" or Path.cwd() != Path("/run/drill"):
     raise SystemExit("Run inside the offline guest")
 
 
-def name(s):
+def name(s: str) -> bytes:
     return b"".join(bytes([len(w)]) + w.encode() for w in s.split(".")) + b"\0"
 
 
-def record(t, src):
+def record(t: int, src: str | list[bytes]) -> bytes:
+    if t == 16 and isinstance(src, list):
+        return b"".join(bytes([len(a)]) + a for a in src)
+    if not isinstance(src, str):
+        raise ValueError("Unexpected DNS record data")
     if t == 1:
         return socket.inet_aton(src)
     if t == 12:
         return name(src)
     if t == 15:
         return b"\0\x0a" + name(src)
-    if t == 16:
-        return b"".join(bytes([len(a)]) + a for a in src)
+    raise ValueError("Unexpected DNS record type")
 
 
 key = next(
@@ -37,7 +40,7 @@ material = base64.b64encode(pub)
 txt = [b"v=DKIM1; k=rsa; p="] + [
     material[i : i + 200] for i in range(0, len(material), 200)
 ]
-rr = {
+rr: dict[str, dict[int, str | list[bytes]]] = {
     "mail.r14s.ch": {1: "192.0.2.1"},
     "r14s.ch": {1: "192.0.2.1", 15: "mail.r14s.ch"},
     "mta-sts.r14s.ch": {1: "192.0.2.1"},

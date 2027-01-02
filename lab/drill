@@ -6,6 +6,7 @@ import fcntl
 import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -14,7 +15,7 @@ sys.path.insert(0, str(HERE.parent))
 from lab.controller import sources, vm
 
 
-def provision(disk, revision):
+def provision(disk: Path, revision: str) -> None:
     media = disk.with_name("checkout.tar")
     subprocess.run(
         [
@@ -40,7 +41,7 @@ def provision(disk, revision):
     vm.run(disk, "provision", script.encode(), media)
 
 
-def restore(disk):
+def restore(disk: Path) -> sources.Inventory:
     with tempfile.TemporaryDirectory(dir="/dev/shm", prefix="r14s-lab-") as tmp:
         vm.need(
             subprocess.check_output(
@@ -89,7 +90,7 @@ def monitoring_files(target: str) -> dict[str, str]:
     }
 
 
-def upgrade_files(base, target):
+def upgrade_files(base: str, target: str) -> dict[str, str]:
     from tools.controller import deploy, observe, upgrade
 
     report = observe.reporting(target)
@@ -110,7 +111,7 @@ def upgrade_files(base, target):
     return files
 
 
-def guest_files(info, update):
+def guest_files(info: sources.Inventory, update: Mapping[str, str]) -> str:
     compare = (HERE / "compare.py").read_text()
     files = {"compare.py": f"EXPECTED_MAIL={info!r}\n{compare}"}
     for name in ("client.py", "checks.py", "dns.py"):
@@ -125,7 +126,7 @@ def guest_files(info, update):
     return "\n".join(commands)
 
 
-def test(disk, info, update):
+def test(disk: Path, info: sources.Inventory, update: Mapping[str, str]) -> None:
     install = guest_files(info, update)
     script = (GUEST / "test-guest").read_text().replace("INSERT_FILES", install)
     vm.image("check", disk)
@@ -168,7 +169,7 @@ def test(disk, info, update):
         vm.need(vm.digest(disk) == pin, "Restored disk changed during testing")
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
     group.add_argument(

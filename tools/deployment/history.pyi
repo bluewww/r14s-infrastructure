@@ -1,0 +1,6 @@
+START: str
+DONE: str
+FAILED: str
+
+def latest(job: str) -> float: ...
+def check() -> None: ...

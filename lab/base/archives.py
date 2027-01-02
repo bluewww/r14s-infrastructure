@@ -75,7 +75,7 @@ print(
 )
 
 
-def fetch(rel):
+def fetch(rel: str) -> None:
     path = Path("pool") / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == pins[rel]:

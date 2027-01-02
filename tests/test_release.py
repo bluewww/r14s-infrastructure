@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import socket
 import sys
 import tempfile
 import unittest
@@ -19,7 +20,9 @@ class VerifyInstalled(unittest.TestCase):
         self.tx = Mock(FILES=transaction.FILES)
         self.tx.current.return_value = {p: b"new" for p in transaction.FILES}
         self.tx.RECEIPT.read_bytes.return_value = b"saved"
-        self.data = dict(
+        self.data: live.ReleaseData = dict(
+            revision="a" * 40,
+            mail="unused",
             engine="unused",
             verify_only=True,
             client_test=False,
@@ -87,7 +90,7 @@ class Release(unittest.TestCase):
         record = root / "transaction.json"
         before = {key: b"original" for key in transaction.FILES}
         after = {key: b"new" for key in transaction.FILES}
-        data = {"revision": "a" * 40, "engine": "helper"}
+        data: live.RecoveryData = {"revision": "a" * 40, "engine": "helper"}
         saved = {
             "boot": "1636cc48-4561-4da2-8908-349e4e165270",
             "revision": "a" * 40,
@@ -101,7 +104,7 @@ class Release(unittest.TestCase):
         def metadata(p, **kw):
             info = list(real_stat(p, **kw))
             info[4] = 0
-            return live.os.stat_result(info)
+            return os.stat_result(info)
 
         with patch.object(Path, "stat", metadata):
             live.recovery_ready(transaction, data, before, after)
@@ -115,9 +118,11 @@ class Release(unittest.TestCase):
                 live.recovery_ready(transaction, data, before, after)
 
     def test_wrong_host(self):
-        with patch.object(transaction.os, "geteuid", return_value=0), patch.object(
-            transaction.socket, "gethostname", return_value="sandkasten"
-        ), patch.object(transaction, "TARGET", "trashbox"):
+        with (
+            patch.object(os, "geteuid", return_value=0),
+            patch.object(socket, "gethostname", return_value="sandkasten"),
+            patch.object(transaction, "TARGET", "trashbox"),
+        ):
             with self.assertRaises(RuntimeError):
                 transaction.guard()
 

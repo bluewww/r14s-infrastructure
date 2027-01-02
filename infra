@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
 
-def main(args):
+def main(args: list[str]) -> int:
     if args and args[0] in ("status", "diff"):
         from tools.controller import observe
 

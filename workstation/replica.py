@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
+from typing import TypedDict
 
 HOME = Path.home()
 PROJECT = Path(__file__).resolve().parents[1]
@@ -48,12 +49,12 @@ class Problem(Exception):
     """Only fixed, safe messages from this class are shown to the operator."""
 
 
-def need(condition, message):
+def need(condition: object, message: str) -> None:
     if not condition:
         raise Problem(message)
 
 
-def private_dir(path):
+def private_dir(path: Path) -> None:
     meta = path.lstat()
     need(
         path.resolve() == path
@@ -64,7 +65,7 @@ def private_dir(path):
     )
 
 
-def private(path):
+def private(path: Path) -> bytes:
     private_dir(path.parent)
     meta = path.lstat()
     need(
@@ -77,11 +78,11 @@ def private(path):
     return path.read_bytes()
 
 
-def sha(data):
+def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def publish(path, data, mode=0o600, replace=False):
+def publish(path: Path, data: bytes, mode: int = 0o600, replace: bool = False) -> None:
     private_dir(path.parent)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as file:
         tmp = Path(file.name)
@@ -103,7 +104,7 @@ def publish(path, data, mode=0o600, replace=False):
         os.close(fd)
 
 
-def start(install=False):
+def start(install: bool = False) -> None:
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     os.umask(0o077)
     need(os.getuid() != 0, "Use your regular workstation account.")
@@ -125,13 +126,13 @@ def start(install=False):
     need(sha(private(BINARY)) == BINARY_SHA, "Restic executable changed.")
 
 
-def keyfile(path):
+def keyfile(path: Path) -> bytes:
     key = private(path)
     need(re.fullmatch(rb"[0-9a-f]{64}\n?", key), "Unexpected Restic password format.")
     return key
 
 
-def credentials():
+def credentials() -> dict[str, str]:
     obj = json.loads(private(DEVICE))
     need(
         obj["endpoint"] == ENDPOINT
@@ -143,7 +144,7 @@ def credentials():
     return {key: obj[key] for key in ("endpoint", "access_key", "secret_key")}
 
 
-def invoke(repo, password, *args, source=False):
+def invoke(repo: Path | str, password: Path, *args: str, source: bool = False) -> bytes:
     env = dict(
         BASE_ENV, RESTIC_REPOSITORY=str(repo), RESTIC_PASSWORD_FILE=str(password)
     )
@@ -179,7 +180,7 @@ def invoke(repo, password, *args, source=False):
     return proc.stdout
 
 
-def remote(*args):
+def remote(*args: str) -> bytes:
     need(
         args in (("cat", "config"), ("snapshots", "--json"), ("list", "locks")),
         "Refusing an unexpected remote operation.",
@@ -187,7 +188,7 @@ def remote(*args):
     return invoke(SOURCE, SOURCE_PASSWORD, *args, source=True)
 
 
-def local(*args):
+def local(*args: str) -> bytes:
     need(
         args[0] in ("init", "cat", "snapshots", "check", "copy"),
         "Unsupported local operation.",
@@ -202,26 +203,26 @@ def local(*args):
             "--from-repo",
             SOURCE,
             "--from-password-file",
-            SOURCE_PASSWORD,
+            str(SOURCE_PASSWORD),
             *args[1:],
             source=True,
         )
     return invoke(DEST, PASSWORD, *args)
 
 
-def repo_id(raw):
+def repo_id(raw: bytes) -> bytes:
     value = json.loads(raw)["id"]
     need(re.fullmatch("[0-9a-f]{64}", value), "Unexpected repository ID.")
     return value.encode()
 
 
-def check_source():
+def check_source() -> bytes:
     ident = repo_id(remote("cat", "config"))
     need(sha(ident) == PIN, "Swiss repository identity mismatch.")
     return ident
 
 
-def check_local():
+def check_local() -> bytes:
     private_dir(DEST)
     ident = repo_id(local("cat", "config"))
     need(
@@ -231,7 +232,7 @@ def check_local():
     return ident
 
 
-def initialize(ident):
+def initialize(ident: bytes) -> None:
     if not REMOTE_ID.exists():
         publish(REMOTE_ID, ident + b"\n")
     if not PASSWORD.exists():
@@ -255,7 +256,7 @@ def initialize(ident):
         publish(LOCAL_ID, ident + b"\n")
 
 
-def snapshots(raw):
+def snapshots(raw: bytes) -> dict[str, tuple[str, str, float, str]]:
     result = {}
     for item in json.loads(raw):
         sid = item["id"]
@@ -282,8 +283,8 @@ def snapshots(raw):
     return result
 
 
-def size():
-    def fail(exc):
+def size() -> int:
+    def fail(exc: OSError) -> None:
         raise exc
 
     return sum(
@@ -293,7 +294,16 @@ def size():
     )
 
 
-def sync(install=False):
+class SyncReport(TypedDict):
+    mail: float
+    full: float
+    count: int
+    checked: int
+    stamp: int
+    bytes: int
+
+
+def sync(install: bool = False) -> SyncReport:
     print("Checking the Swiss repository and the local destination.", flush=True)
     ident = check_source()
     if install:
@@ -347,8 +357,13 @@ def sync(install=False):
         all(latest[t] >= previous.get(t, 0) for t in latest),
         "Swiss backup history went backwards.",
     )
-    report = dict(
-        latest, count=len(after), checked=checked, stamp=int(time.time()), bytes=size()
+    report = SyncReport(
+        mail=latest["mail"],
+        full=latest["full"],
+        count=len(after),
+        checked=checked,
+        stamp=int(time.time()),
+        bytes=size(),
     )
     publish(CURRENT, json.dumps(report).encode(), replace=True)
     print(

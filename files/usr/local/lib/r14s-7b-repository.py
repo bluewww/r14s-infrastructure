@@ -10,6 +10,7 @@ import stat
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import BinaryIO, NotRequired, TypedDict, overload
 
 BASE = Path("/var/lib/r14s-backup")
 SCRATCH = Path("/run/r14s-restore-check")
@@ -34,16 +35,24 @@ BOX = "/home/bluew/Mail/Inbox/cur"
 DAY = 86400
 
 
+class Snapshot(TypedDict):
+    hostname: str
+    tags: NotRequired[list[str] | None]
+    time: str
+    id: str
+    paths: list[str]
+
+
 class Failure(Exception):
     pass
 
 
-def need(ok, label):
+def need(ok: object, label: str) -> None:
     if not ok:
         raise Failure(label)
 
 
-def secure(path):
+def secure(path: Path) -> bool:
     st = path.lstat()
     return (
         path.resolve() == path
@@ -56,7 +65,7 @@ def secure(path):
 
 
 class Reader:
-    def __init__(self):
+    def __init__(self) -> None:
         need(
             BASE.resolve() == BASE
             and BASE.stat().st_uid == 0
@@ -82,7 +91,13 @@ class Reader:
             "Repository identity mismatch.",
         )
 
-    def run(self, *args, output=None):
+    @overload
+    def run(self, *args: str, output: None = None) -> bytes: ...
+
+    @overload
+    def run(self, *args: str, output: BinaryIO) -> None: ...
+
+    def run(self, *args: str, output: BinaryIO | None = None) -> bytes | None:
         need(args[0] in {"cat", "snapshots", "ls", "dump"}, "Unexpected operation.")
         p = subprocess.run(
             [
@@ -105,7 +120,7 @@ class Reader:
         return p.stdout
 
 
-def select(rows, tag, now):
+def select(rows: list[Snapshot], tag: str, now: int) -> tuple[int, str]:
     items = []
     roots = FULL if tag == "full" else MAIL
     for row in rows:
@@ -137,7 +152,7 @@ def select(rows, tag, now):
     return max(items)
 
 
-def listing(reader, snapshot, *paths):
+def listing(reader: Reader, snapshot: str, *paths: str) -> dict[str, int]:
     entries = {}
     for line in reader.run("ls", "--json", snapshot, *paths).splitlines():
         node = json.loads(line)
@@ -146,7 +161,7 @@ def listing(reader, snapshot, *paths):
     return entries
 
 
-def extract(reader, snapshot, path, size):
+def extract(reader: Reader, snapshot: str, path: str, size: int) -> None:
     # dump to an anonymous file. No archive paths, permissions, links or owners are applied.
     need(0 < size <= 2**20, "Restore sample has an unexpected size.")
     with tempfile.TemporaryFile(dir=SCRATCH) as f:
@@ -157,7 +172,7 @@ def extract(reader, snapshot, path, size):
         need(len(f.read(size + 1)) == size, "Could not read back restored sample.")
 
 
-def inspect_repo(reader, previous, now):
+def inspect_repo(reader: Reader, previous: dict[str, int], now: int) -> dict[str, int]:
     rows = json.loads(reader.run("snapshots", "--json", "--host", "r14s.ch"))
     full, fsid = select(rows, "full", now)
     mail, msid = select(rows, "mail", now)
@@ -183,7 +198,7 @@ def inspect_repo(reader, previous, now):
         ]
         need(eligible, "No suitable mailbox sample in the latest mail backup.")
         # Select across different sizes. No subject, name, address or message is logged.
-        ordered = sorted(eligible, key=entries.get)
+        ordered = sorted(eligible, key=entries.__getitem__)
         n = min(3, len(ordered))
         groups = [
             ordered[i * len(ordered) // n : (i + 1) * len(ordered) // n]
@@ -196,7 +211,7 @@ def inspect_repo(reader, previous, now):
     return dict(config_at=config_at, sample_at=sample_at, full_at=full, mail_at=mail)
 
 
-def verify(previous, now):
+def verify(previous: dict[str, int], now: int) -> dict[str, int]:
     need(
         SCRATCH.resolve() == SCRATCH
         and SCRATCH.stat().st_uid == 0

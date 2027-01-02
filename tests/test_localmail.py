@@ -2,6 +2,7 @@
 
 import copy
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import call, patch
@@ -16,7 +17,7 @@ class LocalMail(unittest.TestCase):
     def setUp(self):
         self.submit = self.enterContext(patch.object(localmail, "submit"))
         self.doveadm = self.enterContext(patch.object(localmail, "doveadm"))
-        self.enterContext(patch.object(localmail.time, "sleep"))
+        self.enterContext(patch.object(time, "sleep"))
         self.searches = [b"", self.row, self.row, b""]
         self.signature = "v=1; d=r14s.ch; s=mail; b=test"
         self.mutate = lambda msg: None
@@ -115,7 +116,7 @@ class LocalMail(unittest.TestCase):
     def test_timeout(self):
         self.searches = [b"", b""]
         with patch.object(
-            localmail.time, "monotonic", side_effect=[0, 91]
+            time, "monotonic", side_effect=[0, 91]
         ), self.assertRaisesRegex(RuntimeError, "timed out"):
             localmail.verify_local()
         self.submit.assert_called_once()

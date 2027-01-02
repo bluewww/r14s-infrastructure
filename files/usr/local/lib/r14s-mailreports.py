@@ -18,11 +18,13 @@ import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from collections import Counter
+from collections.abc import Iterator
 from email.message import EmailMessage
 from email.parser import BytesParser
 from email.utils import formatdate, make_msgid
 from html import escape
 from pathlib import Path
+from typing import Literal, Never, NotRequired, TypedDict, overload
 from zoneinfo import ZoneInfo
 
 # Read-only Maildir bind mount visible only inside the scanner unit.
@@ -57,12 +59,12 @@ TARGET = re.compile(
 )
 
 
-def check(ok):
+def check(ok: object) -> None:
     if not ok:
         raise ValueError("Invalid report")
 
 
-def number(n):
+def number(n: int | str) -> int:
     if isinstance(n, str):
         check(n.isascii() and n.isdigit() and len(n) <= 10)
         n = int(n)
@@ -70,12 +72,15 @@ def number(n):
     return n
 
 
-def key(*values):
+def key(*values: str) -> str:
     check(all(isinstance(s, str) and 0 < len(s.strip()) <= 2048 for s in values))
     return hashlib.sha256(json.dumps(values).encode()).hexdigest()
 
 
-def dmarc(raw):
+ParsedReport = tuple[str, Counter[str], list[str]]
+
+
+def dmarc(raw: bytes) -> ParsedReport:
     # UTF-8 only. Reject declarations before any XML expansion can happen.
     check(
         b"\0" not in raw
@@ -124,7 +129,7 @@ def dmarc(raw):
     return ident, counts, sorted(sources)[:12]
 
 
-def tls(raw):
+def tls(raw: bytes) -> ParsedReport:
     data = json.loads(raw.decode("utf-8-sig"))
     ident = key(
         "tls", data.get("organization-name", "").strip().lower(), data["report-id"]
@@ -150,7 +155,7 @@ def tls(raw):
     return ident, counts, []
 
 
-def expand(data):
+def expand(data: bytes) -> bytes:
     check(0 < len(data) <= MAX)
     if data.startswith(b"\x1f\x8b"):
         with gzip.GzipFile(fileobj=io.BytesIO(data)) as f:
@@ -169,7 +174,7 @@ def expand(data):
     return data
 
 
-def parse(data, kind):
+def parse(data: bytes, kind: bytes) -> ParsedReport:
     check(data.count(b"\nContent-Type:") < 80 and data.count(b"\n--") < 150)
     msg = BytesParser().parsebytes(data)
     for part in msg.walk():
@@ -181,14 +186,17 @@ def parse(data, kind):
             or part.get_content_subtype() in ("xml", "json")
         ):
             continue
-        data = expand(part.get_payload(decode=True))
+        payload = part.get_payload(decode=True)
+        if not isinstance(payload, bytes):
+            raise ValueError("Invalid report")
+        data = expand(payload)
         return dmarc(data) if kind == b"dmarc" else tls(data)
     raise ValueError("Missing report")
 
 
-def messages(now):
+def messages(now: int) -> Iterator[tuple[bytes, bytes, str]]:
     # Only open recent regular files. Never write Maildir flags or follow symlinks.
-    def problem(err):
+    def problem(err: OSError) -> Never:
         raise err
 
     if not (MAIL / "Inbox/cur").is_dir():
@@ -239,17 +247,36 @@ def messages(now):
                 continue
 
 
-def load(name):
+Records = dict[str, tuple[int, dict[str, int], list[str]]]
+
+
+class Sent(TypedDict, total=False):
+    weekly: int
+    checked: int
+
+
+@overload
+def load(name: Literal["reports.json"]) -> Records: ...
+
+
+@overload
+def load(name: Literal["sent.json"]) -> Sent: ...
+
+
+def load(name: str) -> Records | Sent:
     try:
         with (STATE / name).open("rb") as f:
             data = f.read(4 * MAX + 1)
     except FileNotFoundError:
         return {}
     check(len(data) <= 4 * MAX)
-    return json.loads(data)
+    content = json.loads(data)
+    if name == "reports.json":
+        return {key: tuple(row) for key, row in content.items()}
+    return content
 
 
-def store(name, data):
+def store(name: str, data: Records | Sent) -> None:
     raw = json.dumps(data, separators=(",", ":")).encode()
     check(len(raw) <= 4 * MAX)
     with tempfile.NamedTemporaryFile(dir=STATE, delete=False) as f:
@@ -262,7 +289,7 @@ def store(name, data):
             Path(f.name).unlink(missing_ok=True)
 
 
-def scan(now):
+def scan(now: int) -> None:
     records = {
         k: v for k, v in load("reports.json").items() if now - 35 * DAY < v[0] <= now
     }
@@ -284,7 +311,7 @@ def scan(now):
             ArithmeticError,
         ):
             ident, counts, sources = badkey, {"invalid": 1}, []
-        records.setdefault(ident, [now, counts, sources])
+        records.setdefault(ident, (now, counts, sources))
         check(len(records) <= 4096)
     store("reports.json", records)
     stats = Counter()
@@ -302,7 +329,7 @@ ZURICH = ZoneInfo("Europe/Zurich")
 METRICS = Path("/var/lib/r14s-health/metrics.json")
 
 
-def monday(now):
+def monday(now: int) -> int:
     local = dt.datetime.fromtimestamp(now, ZURICH)
     start = (local - dt.timedelta(days=local.weekday())).replace(
         hour=8, minute=0, second=0, microsecond=0
@@ -312,20 +339,85 @@ def monday(now):
     return int(start.timestamp())
 
 
-def counted(n, word):
+def counted(n: int, word: str) -> str:
     return f"{n:,} {word}" + ("" if n == 1 else "s")
 
 
-class Report:
-    def __init__(self):
-        self.problems = []
-        self.review = []
-        self.later = []
-        self.normal = []
-        self.unknown = []
-        self.details = []
+class Integrity(TypedDict):
+    integrity_code: int
+    no_checksums: int
+    changed_names: NotRequired[list[str]]
+    changed_count: NotRequired[int]
 
-    def list_names(self, label, group, key, total):
+
+class Updates(TypedDict):
+    upgrades: int
+    upgrade_names: NotRequired[list[str]]
+    upgrade_errors: NotRequired[int]
+    apt_lists: int
+    apt_done: int
+    kernel_pending: int
+    reboot: int
+
+
+class Packages(TypedDict):
+    restart_services: int
+    restart_sessions: int
+    service_names: NotRequired[list[str]]
+    kernel_mismatch: NotRequired[int]
+
+
+class Support(TypedDict):
+    support_ended: int
+    support_limited: int
+    support_earlyend: int
+    ended_names: NotRequired[list[str]]
+    limited_names: NotRequired[list[str]]
+    earlyend_names: NotRequired[list[str]]
+    ended_count: NotRequired[int]
+    limited_count: NotRequired[int]
+    earlyend_count: NotRequired[int]
+
+
+class Host(TypedDict):
+    failed_units: int
+    failed_names: NotRequired[list[str]]
+    disk_percent: int
+    inode_percent: int
+    free_mib: NotRequired[int]
+    days_web: int
+    days_mail: int
+    days_sts: int
+
+
+class Metrics(TypedDict, total=False):
+    stamp: int
+    errors: list[str]
+    mail_logs: dict[str, int]
+    history: dict[str, int]
+    host: Host
+    integrity: Integrity
+    apt: Updates
+    packages: Packages
+    support: Support
+
+
+class Report:
+    def __init__(self) -> None:
+        self.problems: list[tuple[str, str]] = []
+        self.review: list[tuple[str, str]] = []
+        self.later: list[tuple[str, str]] = []
+        self.normal: list[tuple[str, str]] = []
+        self.unknown: list[tuple[str, str]] = []
+        self.details: list[tuple[str, str]] = []
+
+    def list_names(
+        self,
+        label: str,
+        group: Integrity | Updates | Packages | Support | Host,
+        key: str,
+        total: int,
+    ) -> None:
         entries = group.get(key, [])
         if not entries:
             return
@@ -334,7 +426,7 @@ class Report:
             text += f" (showing {len(entries)} of {total})"
         self.details.append((label, text))
 
-    def mail(self, m):
+    def mail(self, m: Counter[str]) -> None:
         incomplete = m["partial_logs"] or m["short_logs"]
         if incomplete:
             self.unknown.append(("Logs", "Some logs are missing this week."))
@@ -397,7 +489,7 @@ class Report:
                 ("Mail", "No bounces or delays logged in the last 7 days.")
             )
 
-    def backups(self, history, now):
+    def backups(self, history: dict[str, int], now: int) -> None:
         late = []
         initial = history.get("last_initial", 0)
         waiting = False
@@ -427,7 +519,7 @@ class Report:
         else:
             self.normal.append(("Backups", "Backups and restore test are up to date."))
 
-    def packages(self, data, now):
+    def packages(self, data: Metrics, now: int) -> None:
         if "integrity" in data:
             item = data["integrity"]
             self.list_names(
@@ -502,7 +594,7 @@ class Report:
                     ("Support", "Debian support ends early for some packages.")
                 )
 
-    def host(self, h):
+    def host(self, h: Host) -> None:
         self.list_names("Failed units", h, "failed_names", h["failed_units"])
         if "free_mib" in h:
             self.details.append(
@@ -567,7 +659,7 @@ class Report:
             )
         )
 
-    def digest(self, data, now):
+    def digest(self, data: Metrics, now: int) -> None:
         if not data or not 0 <= now - data.get("stamp", 0) < 3600:
             self.review.append(
                 (
@@ -588,7 +680,7 @@ class Report:
         if "host" in data:
             self.host(data["host"])
 
-    def security(self, t, weekly):
+    def security(self, t: Counter[str], weekly: bool) -> None:
         # A report from another server is a lead, not an independently verified failure.
         for key, label, detail in (
             ("local_fail", "DMARC", "Reported DMARC failures for this server"),
@@ -626,7 +718,7 @@ class Report:
                     )
                 )
 
-    def render(self, now):
+    def render(self, now: int) -> tuple[str, str]:
         date = dt.datetime.fromtimestamp(now, ZURICH).strftime("%d %b %Y, %H:%M %Z")
         plain = [f"r14s.ch  {date}"]
         html = [
@@ -679,7 +771,7 @@ class Report:
         return "\n".join(plain), "\n".join(html)
 
 
-def read_metrics():
+def read_metrics() -> Metrics:
     try:
         with METRICS.open("rb") as f:
             return json.loads(f.read(65536))
@@ -690,7 +782,7 @@ def read_metrics():
 """Additional rows for the existing weekly summary and its preview only."""
 
 
-def operational_checks(report, now):
+def operational_checks(report: Report, now: int) -> None:
     for label, name, age in (
         ("Daily review", "r14s-review", 30),
         ("Recovery", "r14s-restore-check", 2),
@@ -738,7 +830,13 @@ def operational_checks(report, now):
             )
 
 
-def compose(records, sent, now, preview=None, metrics=None):
+def compose(
+    records: Records,
+    sent: Sent,
+    now: int,
+    preview: str | None = None,
+    metrics: Metrics | None = None,
+) -> tuple[EmailMessage, Sent] | None:
     last = sent.get("weekly", 0)
     weekly = bool(preview) or last < monday(now)
     totals = Counter()
@@ -784,7 +882,7 @@ def compose(records, sent, now, preview=None, metrics=None):
     return msg, {"checked": now, "weekly": now if weekly else last}
 
 
-def scan_isolated(now):
+def scan_isolated(now: int) -> None:
     # Stop before looking at any mail if systemd skipped the sandbox.
     if (
         os.geteuid() == 0
@@ -796,7 +894,7 @@ def scan_isolated(now):
     scan(now)
 
 
-def notify(now, preview=None):
+def notify(now: int, preview: str | None = None) -> None:
     result = compose(load("reports.json"), load("sent.json"), now, preview)
     if result:
         msg, sent = result

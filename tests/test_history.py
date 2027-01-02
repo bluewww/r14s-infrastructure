@@ -5,6 +5,7 @@ import io
 import json
 import subprocess
 import sys
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -19,9 +20,7 @@ class History(unittest.TestCase):
         self.now = dt.datetime(2027, 1, 1, 19, 33, tzinfo=dt.UTC).timestamp()
         self.age = {"mail": 1, "full": 12, "initial": 48, "daily": 14, "weekly": 110}
         self.failed = {}
-        self.enterContext(
-            patch.object(history.time, "time", side_effect=lambda: self.now)
-        )
+        self.enterContext(patch.object(time, "time", side_effect=lambda: self.now))
         self.enterContext(
             patch.object(subprocess, "check_output", side_effect=self.rows)
         )

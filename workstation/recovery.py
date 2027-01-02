@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tarfile
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -17,7 +18,7 @@ INDEX = r.DATA / "kit.json"
 GUIDE = r.PROJECT / "workstation/RECOVER.txt"
 
 
-def git(*args, data=None):
+def git(*args: str, data: bytes | None = None) -> bytes:
     result = subprocess.run(
         ["/usr/bin/git", "--no-optional-locks", "-C", r.PROJECT, *args],
         input=data,
@@ -30,7 +31,7 @@ def git(*args, data=None):
     return result.stdout
 
 
-def sources():
+def sources() -> dict[str, bytes]:
     r.private_dir(r.PROJECT)
     r.need(
         not git("status", "--porcelain", "--untracked-files=normal"),
@@ -79,11 +80,11 @@ def sources():
     return files
 
 
-def manifest(files):
+def manifest(files: Mapping[str, bytes]) -> bytes:
     return "".join(f"{r.sha(files[name])}  {name}\n" for name in sorted(files)).encode()
 
 
-def input_digest(files):
+def input_digest(files: Mapping[str, bytes]) -> str:
     """Ignore tracking refs that point into the archived local history."""
     refs = files["git-refs"].splitlines(keepends=True)
     local = []
@@ -106,7 +107,7 @@ def input_digest(files):
     return r.sha(manifest({**files, "git-refs": stable}))
 
 
-def pack(files):
+def pack(files: Mapping[str, bytes]) -> bytes:
     bundle = git("bundle", "create", "-", "--all")
     git("bundle", "verify", "-", data=bundle)
     r.need(
@@ -127,7 +128,7 @@ def pack(files):
     return stream.getvalue()
 
 
-def crypt(data, *, decrypt=False):
+def crypt(data: bytes, *, decrypt: bool = False) -> bytes:
     env = os.environ.copy()
     if sys.stdin.isatty():
         env["GPG_TTY"] = os.ttyname(sys.stdin.fileno())
@@ -174,7 +175,7 @@ class PriorKit(r.Problem):
     """Only the previous infrastructure revision needs refreshing."""
 
 
-def check_kit():
+def check_kit() -> Path:
     r.need(INDEX.exists(), "Recovery kit not created yet. Run the kit command.")
     record = json.loads(r.private(INDEX))
     r.need(
@@ -208,7 +209,7 @@ def check_kit():
     return path
 
 
-def save_kit(files):
+def save_kit(files: Mapping[str, bytes]) -> Path:
     inputs = input_digest(files)
     raw = pack(files)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
@@ -231,7 +232,7 @@ def save_kit(files):
     return check_kit()
 
 
-def external_copy(path):
+def external_copy(path: Path) -> None:
     print("Optional extra copies. Supply an existing directory on a mounted drive.")
     print("Only the encrypted archive will be copied. Press Enter to finish.")
     while True:
@@ -257,7 +258,7 @@ def external_copy(path):
             )
 
 
-def kit():
+def kit() -> None:
     r.need(
         sys.stdin.isatty() and sys.stdout.isatty(), "Use an interactive local terminal."
     )
@@ -277,7 +278,7 @@ def kit():
     external_copy(path)
 
 
-def scheduled():
+def scheduled() -> None:
     problems = []
     reminder = None
     awaiting = (
@@ -324,7 +325,7 @@ def scheduled():
         print("Recovery kit is current.")
 
 
-def main():
+def main() -> None:
     mode = sys.argv[1:] or ["kit"]
     r.start(install=mode == ["initialize"])
     if mode == ["kit"]:

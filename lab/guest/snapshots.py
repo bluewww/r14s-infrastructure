@@ -28,7 +28,7 @@ EXCLUDED = (
 )
 
 
-def fixture(config, root):
+def fixture(config: Path, root: Path) -> list[str]:
     source = root / "source"
     replacements = {
         "snapshot_root": f"snapshot_root\t{root}/copies/",
@@ -66,13 +66,13 @@ def fixture(config, root):
     return ["/usr/bin/rsnapshot", "-c", str(target)]
 
 
-def run(*args):
+def run(*args: str) -> None:
     subprocess.run(
         args, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=30
     )
 
 
-def verify():
+def verify() -> None:
     if (
         socket.gethostname() != "r14s-lab"
         or os.geteuid() != 0
@@ -100,7 +100,7 @@ def verify():
         run(*current, "daily")
         run(*current, "weekly")
 
-        def copy(interval):
+        def copy(interval: str) -> Path:
             return root / "copies" / interval / "localhost"
 
         first = copy("weekly.1")

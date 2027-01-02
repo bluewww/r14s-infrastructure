@@ -52,7 +52,7 @@ class ProbeError(ValueError):
     """Only fixed diagnostic labels, never command output."""
 
 
-def cmd(*args):
+def cmd(*args: str) -> str:
     try:
         result = subprocess.run(
             args, timeout=12, stdin=subprocess.DEVNULL, capture_output=True, check=False
@@ -74,7 +74,7 @@ def cmd(*args):
     return result.stdout.decode("utf-8", "replace").strip()
 
 
-def require(value):
+def require(value: object) -> None:
     if not value:
         raise ValueError("check failed")
 
@@ -157,11 +157,11 @@ def tls_check(port: int, external: bool = False) -> None:
                     stream.readline(4096)
 
 
-def network(external=False):
+def network(external: bool = False) -> list[str]:
     return collect([(f"tls-{p}", lambda p=p: tls_check(p, external)) for p in PORTS])
 
 
-def check_queue():
+def check_queue() -> None:
     jobs = [json.loads(line) for line in cmd("/usr/sbin/postqueue", "-j").splitlines()]
     require(len(jobs) <= 20)
     require(
@@ -173,7 +173,7 @@ def check_queue():
     )
 
 
-def notify_disk(level, disk, inodes, available):
+def notify_disk(level: str, disk: int, inodes: int, available: int) -> None:
     path = Path(os.environ["STATE_DIRECTORY"]) / "disk"
     try:
         previous = path.read_text().strip()
@@ -204,7 +204,7 @@ def notify_disk(level, disk, inodes, available):
     pending.replace(path)
 
 
-def filesystem(notify=False):
+def filesystem(notify: bool = False) -> None:
     s = os.statvfs("/")
     used = s.f_blocks - s.f_bfree
     require(used + s.f_bavail > 0)
@@ -217,7 +217,7 @@ def filesystem(notify=False):
     require(level == "healthy")
 
 
-def check_units(names):
+def check_units(names: list[str]) -> dict[str, dict[str, str]]:
     raw = cmd(
         "/usr/bin/systemctl",
         "--system",
@@ -236,15 +236,15 @@ def check_units(names):
     return units
 
 
-def running(props):
+def running(props: dict[str, str]) -> None:
     require(props["ActiveState"] in ("active", "reloading"))
 
 
-def fresh(stamp, hours):
+def fresh(stamp: float, hours: int) -> None:
     require(-300 <= time.time() - stamp <= hours * HOUR)
 
 
-def failed_units():
+def failed_units() -> None:
     # The backup heartbeat reports backup problems. A duplicate outage warning
     # would obscure whether the mail service itself was also affected.
     lines = cmd(
@@ -263,7 +263,7 @@ def failed_units():
             raise ValueError("failed unit")
 
 
-def sts():
+def sts() -> None:
     name = "mta-sts.r14s.ch"
     with (
         socket.create_connection(("127.0.0.1", 443), timeout=6) as raw,
@@ -284,7 +284,7 @@ def sts():
             )
 
 
-def report_runs():
+def report_runs() -> None:
     # Use trusted journal metadata for health, never user-owned mail or report files.
     for unit in ("r14s-mailreports-scan.service", "r14s-mailreports.service"):
         fresh(journal_time(unit), 30)
@@ -318,13 +318,13 @@ def report_runs():
         )
 
 
-def maintenance():
+def maintenance() -> None:
     status = json.loads(Path("/var/lib/r14s-health/status.json").read_text())
     fresh(status["stamp"], 30)
     require(not status["partial"] and not status["upgrade_errors"])
 
 
-def host(notify):
+def host(notify: bool) -> list[str]:
     services = [s + ".service" for s in SERVICES]
     timers = [s + ".timer" for s in UPDATES] + [
         "r14s-mailreports.timer",
@@ -357,14 +357,14 @@ def host(notify):
     return collect(checks) + network()
 
 
-def result_time(props):
+def result_time(props: dict[str, str]) -> int:
     if props.get("Result") != "success" or props.get("ActiveState") != "inactive":
         return 0
     text = props.get("ExecMainExitTimestamp", "")
     return int(cmd("/usr/bin/date", "-d", text, "+%s")) if text else 0
 
 
-def journal_time(unit):
+def journal_time(unit: str) -> float:
     # Only ask for the timestamp of a completed one-shot, never general log text.
     if not unit.startswith("r14s-backup@"):
         match = [
@@ -390,14 +390,14 @@ def journal_time(unit):
     return int(json.loads(line)["__REALTIME_TIMESTAMP"]) / 1e6 if line else 0
 
 
-def backups():
+def backups() -> list[str]:
     jobs = [("rsnapshot", k, v) for k, v in LOCAL.items()]
     jobs.extend(("r14s-backup", k, v) for k, v in RESTIC.items())
     names = [f"{prefix}@{job}.service" for prefix, job, _ in jobs]
     names += [f"{prefix}-{job}.timer" for prefix, job, _ in jobs]
     units = check_units(names)
 
-    def evaluate(prefix, job, hours):
+    def evaluate(prefix: str, job: str, hours: int) -> None:
         running(units[f"{prefix}-{job}.timer"])
         unit = f"{prefix}@{job}.service"
         props = units[unit]
@@ -432,10 +432,12 @@ def backups():
     )
 
 
-def send(path):
+def send(path: Path) -> None:
     url = path.read_text().strip()
     require(URL.fullmatch(url))
     parts = urlsplit(url)
+    if not parts.hostname:
+        raise ValueError("check failed")
     conn = http.client.HTTPSConnection(parts.hostname, timeout=10)
     try:
         conn.request("GET", parts.path)
@@ -445,7 +447,7 @@ def send(path):
         conn.close()
 
 
-def assurance(job):
+def assurance(job: str) -> None:
     host_job = job == "host"
     name = "r14s-review" if host_job else "r14s-restore-check"
     names = [name + ".timer"]
@@ -465,7 +467,7 @@ def assurance(job):
         )
 
 
-def main(args):
+def main(args: list[str]) -> int:
     if args == ["external"]:
         errors = network(True)
         print("External SMTP/IMAP/HTTPS:", ", ".join(errors) or "OK")

@@ -192,6 +192,7 @@ class Recovery(unittest.TestCase):
         self.assertFalse((self.guest / "etc/postfix/virtual").exists())
         for name, entry in public.entries.items():
             if name.endswith((".py", "/r14s-backup")):
+                assert entry.source is not None
                 ast.parse(entry.source.read_bytes(), feature_version=(3, 11))
         zone = ElementTree.parse(
             self.guest / "etc/firewalld/zones/public.xml"
