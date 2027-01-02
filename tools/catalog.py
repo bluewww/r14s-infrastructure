@@ -106,17 +106,26 @@ def generated() -> dict[Path, bytes]:
     return render(inventory(), (FILES / WORKER[1:]).read_bytes())
 
 
+def with_manifest_digest(source: bytes, digest: str) -> bytes:
+    code, count = re.subn(
+        rb'(?m)^MANIFEST_SHA = "[0-9a-f]{64}"$',
+        f'MANIFEST_SHA = "{digest}"'.encode(),
+        source,
+    )
+    require(count == 1, "Missing manifest digest")
+    return code
+
+
 def render(entries: Mapping[str, Entry], original: bytes) -> dict[Path, bytes]:
     base, worker = (FILES / name[1:] for name in (BASE, WORKER))
+    require(BASE in entries, "Missing manifest")
     # Hash the checker with just its embedded manifest digest zeroed.
-    pattern = rb'(?m)^MANIFEST_SHA = "[0-9a-f]{64}"$'
-    blank, count = re.subn(pattern, b'MANIFEST_SHA = "' + b"0" * 64 + b'"', original)
-    require(count == 1 and BASE in entries, "Missing manifest or digest")
+    blank = with_manifest_digest(original, "0" * 64)
     files = {k: v for k, v in entries.items() if k != BASE}
     files[WORKER] = replace(files[WORKER], sha256=hashlib.sha256(blank).hexdigest())
     baseline = encoded({"files": as_dict(files), "maps": PRIVATE})
     pin = hashlib.sha256(baseline).hexdigest()
-    code = re.sub(pattern, f'MANIFEST_SHA = "{pin}"'.encode(), original)
+    code = with_manifest_digest(original, pin)
     files[WORKER] = replace(entries[WORKER], sha256=hashlib.sha256(code).hexdigest())
     files[BASE] = replace(entries[BASE], sha256=pin)
     return {worker: code, base: baseline, ROOT / "catalog.json": encoded(as_dict(files))}
