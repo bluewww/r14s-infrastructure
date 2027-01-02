@@ -75,7 +75,7 @@ annotated tag on the installer commit. Its annotation records the configuration
 commit used by the server. A second run returns the existing tag for the
 same files. The date uses Swiss time. The last number starts at 1 each day.
 
-For example, publish `v2027.01.02.1` with `git push origin refs/tags/v2027.01.02.1`.
+For example, publish `v2027.01.02-1` with `git push origin refs/tags/v2027.01.02-1`.
 Push the release commit too. Keep existing tags in place after a rollback.
 Refresh the encrypted recovery kit after tagging so it contains the tags.
 

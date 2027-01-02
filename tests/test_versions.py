@@ -46,17 +46,17 @@ class Versions(unittest.TestCase):
     def test_versions(self):
         deploy = self.commit("a")
         one = versions.tag(deploy, self.first, self.day)
-        self.assertEqual(one.tag, "v2027.01.01.1")
+        self.assertEqual(one.tag, "v2027.01.01-1")
         self.assertEqual(versions.find(self.first), one)
         self.assertEqual(versions.find(self.commit("a")), one)
         self.assertEqual(versions.tag(deploy, self.first, dt.date(2027, 1, 2)), one)
         newer = self.commit("b")
         self.assertIsNone(versions.find(newer))
         two = versions.tag(newer, newer, self.day)
-        self.assertEqual(two.tag, "v2027.01.01.2")
+        self.assertEqual(two.tag, "v2027.01.01-2")
         final = self.commit("c")
         three = versions.tag(final, final, dt.date(2027, 1, 2))
-        self.assertEqual(three.tag, "v2027.01.02.1")
+        self.assertEqual(three.tag, "v2027.01.02-1")
         self.assertEqual(versions.releases(), [one, two, three])
         self.assertEqual(observe.revision(one.tag), deploy)
         with self.assertRaises(ValueError):
@@ -64,24 +64,34 @@ class Versions(unittest.TestCase):
 
     def test_unknown_tags_and_ambiguous_release(self):
         observe.git("tag", "v1")
+        observe.git("tag", "v2027.01.01.1")
         self.assertEqual(versions.releases(), [])
         versions.tag(self.first, self.first, self.day)
         observe.git(
             "tag",
             "-a",
-            "v2027.01.01.2",
+            "v2027.01.01-2",
             "-m",
             f"duplicate\n\nConfiguration: {self.first}",
         )
         with self.assertRaisesRegex(ValueError, "Multiple release tags"):
             versions.find(self.first)
 
+    def test_two_digit_release_number(self):
+        observe.git(
+            "tag", "-a", "v2027.01.01-9", "-m", f"prior\n\nConfiguration: {self.first}"
+        )
+        new = self.commit("changed")
+        tenth = versions.tag(new, new, self.day)
+        self.assertEqual(tenth.tag, "v2027.01.01-10")
+        self.assertEqual(versions.releases()[-1], tenth)
+
     def test_invalid_annotation(self):
         other = self.commit("changed")
         observe.git(
             "tag",
             "-a",
-            "v2027.01.01.1",
+            "v2027.01.01-1",
             other,
             "-m",
             f"wrong\n\nConfiguration: {self.first}",

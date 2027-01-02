@@ -106,7 +106,7 @@ done
         return kit.save_kit(kit.sources())
 
     def test_round_trip(self):
-        tag = "v2027.01.02.1"
+        tag = "v2027.01.02-1"
         self.git("tag", "-a", tag, "-m", "Test release")
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         path = self.save()

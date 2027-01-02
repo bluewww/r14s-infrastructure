@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from tools import catalog
 from tools.controller import maintenance, observe, transport
 
-TAG = re.compile(r"v(\d{4}\.\d{2}\.\d{2})\.([1-9]\d*)")
+TAG = re.compile(r"v(\d{4}\.\d{2}\.\d{2})-([1-9]\d*)")
 OID = re.compile(r"[0-9a-f]{40}")
 
 
@@ -67,9 +67,9 @@ def tag(commit: str, configuration: str, day: dt.date) -> Release:
     existing = unique([r for r in known if tree(r.commit) == wanted])
     if existing:
         return existing
-    prefix = day.strftime("v%Y.%m.%d.")
+    prefix = day.strftime("v%Y.%m.%d-")
     last = max(
-        (int(r.tag.split(".")[-1]) for r in known if r.tag.startswith(prefix)),
+        (int(r.tag.removeprefix(prefix)) for r in known if r.tag.startswith(prefix)),
         default=0,
     )
     name = prefix + str(last + 1)
