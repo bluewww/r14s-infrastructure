@@ -1,4 +1,4 @@
-# Deploy or undo Phase 9E
+# Deploy or undo the monitoring script update
 
 Use the checkout on sandkasten with [maintenance.json](../releases/maintenance.json).
 A Git push never updates the VPS. Keep the current SSH session open until
@@ -6,23 +6,20 @@ the command finishes.
 
 ## Check the release offline
 
-Use a clean checkout of the approved release for these commands.
-Commit `46b9cfd` contains the Phase 9E definition and matching managed files.
-Later script edits belong to a future release. Run `./infra check` to verify
-those edits. The release check, deployment and update rehearsal refuse a
-checkout whose managed files differ from the pinned configuration.
+Use a clean checkout. The update starts at Phase 9E (`eee6eee`) and installs
+six Python scripts and their checksum manifest from `7d075c2`. The [controller](../tools/controller/maintenance.py)
+rejects changes to other files or modes. The deployment also checks the
+reporting and 9E receipts and the saved 9E rollback program.
 
 ```sh
 ./infra check
-./infra status --base fd3faeb
+./infra status --base eee6eee
 ./infra release-check
-./infra test
 ```
 
-The release starts at the confirmed reporting commit `fd3faeb`. The
-[controller](../tools/controller/maintenance.py) accepts eight changed
-files and seven removals. The [lab](../lab/README.md#monitoring-rehearsal)
-tests the same transaction in a VM with no external network.
+With permission to use real backups, run `./infra test` on sandkasten.
+The [lab](../lab/README.md#monitoring-rehearsal) uses the same transaction
+in a VM with no external network.
 
 After editing `files/`, run `./infra prepare` and review the generated
 changes. Commit the configuration first. Pin the reviewed commit and
@@ -36,8 +33,8 @@ The installer checks recent backup results and the current configuration.
 If a backup is running, wait for it to finish and repeat the command.
 
 The installer saves a standalone recovery program and arms a 20-minute
-timer before it disables the old disk timer. It checks the new snapshot
-configuration, service health, mailbox delivery and public ports before
+timer before it replaces any scripts. It checks the snapshot configuration,
+service health, mailbox delivery and public ports before
 confirmation. It opens a fresh SSH connection. It does not restart SSH or
 the mail services.
 
@@ -61,9 +58,9 @@ checks. This command requires a confirmed installation.
 
 ## Roll back
 
-Failed verification restores the original files and disk timer. If the
+Failed verification restores the Phase 9E scripts and manifest. If the
 session stops before confirmation, the watchdog restores the files at the
-deadline. On an earlier reboot, `r14s-9e-recover.service` restores them
+deadline. On an earlier reboot, `r14s-scripts-recover.service` restores them
 before the affected services run.
 
 For manual rollback after confirmation, use the same checkout on sandkasten.
@@ -75,15 +72,12 @@ For manual rollback after confirmation, use the same checkout on sandkasten.
 If the checkout is unavailable, run this on the VPS as root.
 
 ```sh
-/usr/bin/python3 -IB /var/lib/r14s-deploy/phase9e.py rollback
+/usr/bin/python3 -IB /var/lib/r14s-deploy/scripts.py rollback
 ```
 
-Rollback restores the 15 paths and the hourly disk timer. It leaves logs,
-monitor state, the recovery program and the previous reporting receipt
-in place. It stops if a managed file has an unrelated edit.
-
-Existing snapshots rotate on their usual schedule. The new filters skip
-stock kernel modules, documentation, translations and two APT index files.
-Rollback restores the old filters for future snapshots. It cannot add omitted
-files to snapshots already taken. Use the [recovery procedure](recovery.md)
-if the disk is lost or the VPS cannot boot.
+Rollback restores the seven files. It leaves the Phase 9E snapshot filters,
+retired disk timer and earlier rollback program alone. It stops on unrelated
+edits to these files. To undo Phase 9E itself, first roll back the scripts,
+then follow the procedure from `git show 999bd55:docs/changes.md` in a
+checkout of that commit. Use the [recovery procedure](recovery.md) if the
+disk is lost or the VPS cannot boot.

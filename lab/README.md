@@ -30,20 +30,20 @@ After an interrupted run, treat any remaining temporary disks as private.
 
 ## Monitoring rehearsal
 
-Run `./infra test` from the maintenance checkout. The VM starts the old hourly
-disk timer, installs the candidate and checks the files against the new
-manifest. Each case uses a separate disk.
+Run `./infra test` from the maintenance checkout. The VM starts with the
+Phase 9E files and a real local backup. The production receipts stay on
+the VPS. Each case uses a separate disk.
 
 | Case | Expected result |
 | --- | --- |
-| Update | The collector and its restricted kernel check run. The old timer is gone. |
-| Reboot before confirmation | The boot service restores the files and starts the old timer. |
-| Reboot after confirmation | The change survives. Manual rollback restores the files and timer. |
-| Timeout | The systemd timer restores the files and timer without the installer. |
+| Update | The new scripts load and the collector and kernel checks pass. |
+| Reboot before confirmation | The boot service restores the Phase 9E files. |
+| Reboot after confirmation | The change survives. Manual rollback works twice. |
+| Timeout | The timer restores the Phase 9E files without the installer. |
 
-The update runs rsnapshot against a synthetic tree. It restores a copy
-made with the old filters and two made with the new filters. It checks
-hard links, permissions and the exact set of files.
+The old hourly disk timer must stay absent. The update runs rsnapshot
+against a synthetic tree and verifies the filters, hard links, permissions
+and restored file contents across daily and weekly rotations.
 
 Each case tests SSH and delivery through the local mail peer. The update
 also tests real local mail submission under the host monitor's restrictions.
