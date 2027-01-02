@@ -1,6 +1,7 @@
 """Check the maintenance package without running sudo, SSH or systemd."""
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -12,7 +13,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools import catalog
 from tools.controller import maintenance, observe
+from tools.deployment import rollout
 
 
 class Maintenance(unittest.TestCase):
@@ -43,9 +46,67 @@ class Maintenance(unittest.TestCase):
             ssh.return_value.returncode = 0
             maintenance.check_timer()
             self.assertIn("r14s-9e-*.timer", ssh.call_args.args[0][-1])
+            self.assertIn("r14s-scripts-*.timer", ssh.call_args.args[0][-1])
             ssh.return_value.returncode = 1
             with self.assertRaisesRegex(RuntimeError, "timer shutdown"):
                 maintenance.check_timer()
+
+    def test_script_scope(self):
+        current = catalog.Entry("0644", "1" * 64)
+        revised = catalog.Entry("0644", "2" * 64)
+        mail = "/etc/postfix/main.cf"
+        worker = "/usr/local/lib/r14s-7b.py"
+        old = dict.fromkeys(maintenance.SCRIPTS | {mail}, current)
+        new = {**dict.fromkeys(maintenance.SCRIPTS, revised), mail: current}
+        maintenance.script_changes(old, new)
+        for changed in (
+            {**new, mail: revised},
+            {**new, worker: current},
+            {**new, worker: catalog.Entry("0755", revised.sha256)},
+            {**new, "/etc/extra": revised},
+            {p: entry for p, entry in new.items() if p != worker},
+        ):
+            with self.assertRaisesRegex(ValueError, "six monitoring scripts"):
+                maintenance.script_changes(old, changed)
+
+    def test_prior_rollback_program(self):
+        old = maintenance.package("999bd55a60bdc3b6bd6abc20ac0d8e34abaae8d0")
+        original = rollout.module("previous", old["engine"])
+        tx = rollout.module("transaction", old["tx"])
+        with (
+            patch.object(tx, "guard"),
+            patch.object(original, "module", return_value=tx),
+            patch.object(rollout, "module", return_value=tx),
+        ):
+            wire = maintenance.wire_package(old)
+            script = original.Rollout(wire).script
+            engine = rollout.Rollout({**wire, "base": maintenance.definition()["base"]})
+        self.assertEqual(engine.base, old["revision"])
+        self.assertEqual(hashlib.sha256(script).hexdigest(), rollout.PREVIOUS_SHA)
+        self.assertNotEqual(rollout.SCRIPT, original.SCRIPT)
+        self.assertNotEqual(rollout.STATE, original.STATE)
+        self.assertNotEqual(rollout.BOOT, original.BOOT)
+        before = dict.fromkeys(tx.FILES, b"old")
+        after = dict.fromkeys(tx.FILES, b"new")
+        receipt = tx.Confirmed(tx.Release(old["base"], before, after), "boot")
+        confirmed = old["revision"].encode()
+        for record, state, helper, valid in (
+            (receipt, confirmed, script, True),
+            (None, confirmed, script, False),
+            (receipt, None, script, False),
+            (receipt, b"pending", script, False),
+            (receipt, confirmed, None, False),
+            (receipt, confirmed, script + b" ", False),
+        ):
+            with (
+                patch.object(tx, "read_record", return_value=record),
+                patch.object(rollout, "read", side_effect=[state, helper]),
+            ):
+                if valid:
+                    engine._prior_release()
+                else:
+                    with self.assertRaises(RuntimeError):
+                        engine._prior_release()
 
     def test_retired_file_reappears(self):
         with tempfile.TemporaryDirectory() as tmp:
